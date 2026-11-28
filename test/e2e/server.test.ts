@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { compareContractsOutputSchema } from "../../src/tools/compare-contracts.js";
 import { findCheapestWindowOutputSchema } from "../../src/tools/find-cheapest-window.js";
 import { getCurrentPriceOutputSchema } from "../../src/tools/get-current-price.js";
 import { getPricesOutputSchema } from "../../src/tools/get-prices.js";
@@ -30,16 +31,19 @@ describe("MCP server stdio e2e", () => {
   it("lists registered tools with input and output schemas", async () => {
     const { tools } = await mcp.client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
+      "compare_contracts",
       "find_cheapest_window",
       "get_current_price",
       "get_prices",
       "summarize_consumption",
     ]);
     for (const tool of tools) {
-      if (tool.name !== "summarize_consumption") {
-        expect(tool.description).toContain("excludes VAT");
-      } else {
+      if (tool.name === "summarize_consumption") {
         expect(tool.description).toContain("Datahub");
+      } else if (tool.name === "compare_contracts") {
+        expect(tool.description).toContain("network fees and electricity tax are excluded");
+      } else {
+        expect(tool.description).toContain("excludes VAT");
       }
       expect(tool.inputSchema.type).toBe("object");
       expect(tool.outputSchema?.type).toBe("object");
@@ -117,6 +121,45 @@ describe("MCP server stdio e2e", () => {
     expect(parsed.resolutions).toEqual(["PT15M", "PT1H"]);
     expect(parsed.totalKwh).toBe(2.8);
     expect(parsed.gaps.totalCount).toBe(1);
+    expect(extractFirstText(result.content)).not.toContain("643000000000000000");
+  });
+
+  it("executes compare_contracts over stdio against the multi-month fake Elering server", async () => {
+    const fixturesDir = resolve(import.meta.dirname, "../fixtures/datahub");
+    const result = await mcp.client.callTool({
+      name: "compare_contracts",
+      arguments: {
+        files: [
+          resolve(fixturesDir, "sep-2025-hourly.csv"),
+          resolve(fixturesDir, "mixed-resolutions.csv"),
+          resolve(fixturesDir, "pt15m-bom-crlf.csv"),
+        ],
+        contracts: [
+          {
+            type: "spot",
+            name: "Current spot",
+            marginCentsPerKwh: 0.45,
+            monthlyFeeEur: 4.5,
+            isCurrent: true,
+          },
+          {
+            type: "fixed",
+            name: "Fixed 8.5c",
+            priceCentsPerKwh: 8.5,
+            monthlyFeeEur: 3.9,
+          },
+        ],
+      },
+    });
+
+    assertToolSuccess(result);
+    const parsed = compareContractsOutputSchema.parse(result.structuredContent);
+    expect(parsed.totalKwh).toBe(5);
+    expect(parsed.consumptionWeightedSpotCentsPerKwh).not.toBeNull();
+    expect(parsed.contracts).toHaveLength(2);
+    expect(parsed.contracts[0]?.months.map((m) => m.month)).toEqual(["2025-09", "2025-10"]);
+    expect(parsed.contracts.every((c) => c.differenceVsCurrentEur !== undefined)).toBe(true);
+    expect(parsed.warnings).toHaveLength(1);
     expect(extractFirstText(result.content)).not.toContain("643000000000000000");
   });
 

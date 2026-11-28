@@ -6,7 +6,11 @@ import {
   StdioClientTransport,
   getDefaultEnvironment,
 } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { eleringPricesResponseSchema } from "../../src/elering/schemas.js";
+import {
+  eleringPricesResponseSchema,
+  type EleringPricesByArea,
+  type EleringSlot,
+} from "../../src/elering/schemas.js";
 import { readFixture } from "../helpers/fixtures.js";
 
 const ROOT_DIR = resolve(import.meta.dirname, "../..");
@@ -31,17 +35,37 @@ export interface FakeEleringServer {
   close: () => Promise<void>;
 }
 
+function mergeSlots(slotLists: readonly (readonly EleringSlot[])[]): EleringSlot[] {
+  const byTimestamp = new Map<number, EleringSlot>();
+  for (const list of slotLists) {
+    for (const slot of list) {
+      byTimestamp.set(slot.timestamp, slot);
+    }
+  }
+  return [...byTimestamp.values()].sort((a, b) => a.timestamp - b.timestamp);
+}
+
+function loadMergedPriceFixtures(names: readonly string[]): EleringPricesByArea {
+  const datasets: EleringPricesByArea[] = names.map((name) => {
+    const parsed = eleringPricesResponseSchema.parse(JSON.parse(readFixture(name)));
+    if (!parsed.success) {
+      throw new Error(`Expected ${name} fixture to have success=true`);
+    }
+    return parsed.data;
+  });
+  return {
+    ee: mergeSlots(datasets.map((d) => d.ee)),
+    fi: mergeSlots(datasets.map((d) => d.fi)),
+    lv: mergeSlots(datasets.map((d) => d.lv)),
+    lt: mergeSlots(datasets.map((d) => d.lt)),
+  };
+}
+
 export async function startFakeEleringServer(
   options: FakeEleringServerOptions = {},
 ): Promise<FakeEleringServer> {
   const currentFixture = readFixture("current-ee.json");
-  const parsedPrices = eleringPricesResponseSchema.parse(
-    JSON.parse(readFixture("prices-day.json")),
-  );
-  if (!parsedPrices.success) {
-    throw new Error("Expected prices-day.json fixture to have success=true");
-  }
-  const fixtureData = parsedPrices.data;
+  const fixtureData = loadMergedPriceFixtures(["prices-day.json", "prices-2025-09-10.json"]);
   const unknownAreaFixture = readFixture("error-unknown-area.json");
   const forcedErrorBody =
     options.forceBadRequestFixture !== undefined
