@@ -1,7 +1,9 @@
+import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { findCheapestWindowOutputSchema } from "../../src/tools/find-cheapest-window.js";
 import { getCurrentPriceOutputSchema } from "../../src/tools/get-current-price.js";
 import { getPricesOutputSchema } from "../../src/tools/get-prices.js";
+import { summarizeConsumptionOutputSchema } from "../../src/tools/summarize-consumption.js";
 import { assertToolSuccess, extractFirstText } from "../helpers/mcp.js";
 import {
   buildSpawnEnv,
@@ -31,9 +33,14 @@ describe("MCP server stdio e2e", () => {
       "find_cheapest_window",
       "get_current_price",
       "get_prices",
+      "summarize_consumption",
     ]);
     for (const tool of tools) {
-      expect(tool.description).toContain("excludes VAT");
+      if (tool.name !== "summarize_consumption") {
+        expect(tool.description).toContain("excludes VAT");
+      } else {
+        expect(tool.description).toContain("Datahub");
+      }
       expect(tool.inputSchema.type).toBe("object");
       expect(tool.outputSchema?.type).toBe("object");
     }
@@ -89,6 +96,28 @@ describe("MCP server stdio e2e", () => {
     expect(parsed.slots).toHaveLength(8);
     expect(parsed.windowStart).not.toBeNull();
     expect(parsed.windowEnd).not.toBeNull();
+  });
+
+  it("executes summarize_consumption over stdio against local CSV fixtures", async () => {
+    const fixturesDir = resolve(import.meta.dirname, "../fixtures/datahub");
+    const result = await mcp.client.callTool({
+      name: "summarize_consumption",
+      arguments: {
+        files: [
+          resolve(fixturesDir, "pt15m-bom-crlf.csv"),
+          resolve(fixturesDir, "mixed-resolutions.csv"),
+        ],
+      },
+    });
+
+    assertToolSuccess(result);
+    const parsed = summarizeConsumptionOutputSchema.parse(result.structuredContent);
+    expect(parsed.fileCount).toBe(2);
+    expect(parsed.intervalCount).toBe(9);
+    expect(parsed.resolutions).toEqual(["PT15M", "PT1H"]);
+    expect(parsed.totalKwh).toBe(2.8);
+    expect(parsed.gaps.totalCount).toBe(1);
+    expect(extractFirstText(result.content)).not.toContain("643000000000000000");
   });
 
   it("propagates Elering 400 error messages as isError over stdio", async () => {
