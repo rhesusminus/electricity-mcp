@@ -29,26 +29,34 @@ export interface LocalDateTimeParts {
   second: number;
 }
 
-export function roundToDecimals(value: number, decimals: number): number {
-  const factor = 10 ** decimals;
-  const rounded = Math.round(value * factor) / factor;
-  return Object.is(rounded, -0) ? 0 : rounded;
+function normalizeZero(value: number): number {
+  return Object.is(value, -0) ? 0 : value;
+}
+
+// Nord Pool day-ahead prices are quoted to 0.01 EUR/MWh (Elering pads them to 4 decimals), so integer hundredths are exact.
+export function toHundredths(eurPerMwh: number): number {
+  return normalizeZero(Math.round(eurPerMwh * 100));
 }
 
 export function eurPerMwhToCentsPerKwh(eurPerMwh: number): number {
-  const rounded = Math.round(eurPerMwh * 100) / 1000;
-  return Object.is(rounded, -0) ? 0 : rounded;
+  return toHundredths(eurPerMwh) / 1000;
 }
 
-/**
- * Convert a raw EUR/MWh value into rounded EUR/MWh (2 decimals) and c/kWh (3 decimals),
- * both derived directly from the raw value.
- */
-export function formatPricePoint(rawEurPerMwh: number): PricePoint {
+function formatPricePointFromHundredths(hundredths: number): PricePoint {
+  const normalized = normalizeZero(hundredths);
   return {
-    eurPerMwh: roundToDecimals(rawEurPerMwh, 2),
-    centsPerKwh: eurPerMwhToCentsPerKwh(rawEurPerMwh),
+    eurPerMwh: normalized / 100,
+    centsPerKwh: normalized / 1000,
   };
+}
+
+export function formatPricePoint(rawEurPerMwh: number): PricePoint {
+  return formatPricePointFromHundredths(toHundredths(rawEurPerMwh));
+}
+
+export function formatAveragePricePoint(sumHundredths: number, count: number): PricePoint {
+  const avgHundredths = Math.round(sumHundredths / count);
+  return formatPricePointFromHundredths(avgHundredths);
 }
 
 export function getLocalDateTimeParts(date: Date, timeZone: string): LocalDateTimeParts {
@@ -102,7 +110,6 @@ export function formatPriceSlot(slot: EleringSlot, area: Area): FormattedPriceSl
   return {
     start: startDate.toISOString(),
     startLocal: formatLocalDateTime(startDate, timeZone),
-    eurPerMwh: slot.price,
-    centsPerKwh: eurPerMwhToCentsPerKwh(slot.price),
+    ...formatPricePoint(slot.price),
   };
 }

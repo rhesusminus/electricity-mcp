@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   eurPerMwhToCentsPerKwh,
+  formatAveragePricePoint,
   formatLocalDateTime,
   formatPricePoint,
   formatPriceSlot,
   getLocalDateTimeParts,
-  roundToDecimals,
+  toHundredths,
 } from "../../src/prices/format.js";
 
 describe("format", () => {
@@ -28,6 +29,22 @@ describe("format", () => {
     });
   });
 
+  it("computes average price points directly from integer hundredths without float drift", () => {
+    const prices = [-15.04, 218.6, 7.95, 116.15];
+    const sumHundredths = prices.reduce((acc, price) => acc + toHundredths(price), 0);
+    expect(sumHundredths).toBe(32766);
+    expect(formatAveragePricePoint(sumHundredths, prices.length)).toEqual({
+      eurPerMwh: 81.92,
+      centsPerKwh: 8.192,
+    });
+
+    // Negative exact half: -131065 / 2 = -65532.5 -> Math.round gives -65532
+    expect(formatAveragePricePoint(-131065, 2)).toEqual({
+      eurPerMwh: -655.32,
+      centsPerKwh: -65.532,
+    });
+  });
+
   it("extracts numeric local date-time parts", () => {
     expect(getLocalDateTimeParts(new Date("2026-11-27T22:05:09.000Z"), "Europe/Tallinn")).toEqual({
       year: 2026,
@@ -39,9 +56,13 @@ describe("format", () => {
     });
   });
 
-  it("avoids negative zero when rounding", () => {
-    expect(Object.is(roundToDecimals(-0.0001, 2), -0)).toBe(false);
-    expect(roundToDecimals(-0.0001, 2)).toBe(0);
+  it("avoids negative zero when converting to hundredths or averaging", () => {
+    expect(Object.is(toHundredths(-0.0001), -0)).toBe(false);
+    expect(toHundredths(-0.0001)).toBe(0);
+    const avg = formatAveragePricePoint(-1, 4);
+    expect(Object.is(avg.eurPerMwh, -0)).toBe(false);
+    expect(Object.is(avg.centsPerKwh, -0)).toBe(false);
+    expect(avg).toEqual({ eurPerMwh: 0, centsPerKwh: 0 });
   });
 
   it("formats local date-time in 24-hour clock including midnight as 00:00", () => {

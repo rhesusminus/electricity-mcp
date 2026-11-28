@@ -59,6 +59,16 @@ describe("findCheapestWindow", () => {
     expect(match?.averageCentsPerKwh).toBe(0.02);
   });
 
+  it("rounds exact-half integer-hundredths averages consistently including negative sums", () => {
+    const positiveHalf = findCheapestWindow(makeSlots([-15.04, 218.6, 7.95, 116.15]), 60);
+    expect(positiveHalf?.averageEurPerMwh).toBe(81.92);
+    expect(positiveHalf?.averageCentsPerKwh).toBe(8.192);
+
+    const negativeHalf = findCheapestWindow(makeSlots([-655.32, -655.33]), 30);
+    expect(negativeHalf?.averageEurPerMwh).toBe(-655.32);
+    expect(negativeHalf?.averageCentsPerKwh).toBe(-65.532);
+  });
+
   it("handles negative electricity prices", () => {
     const slots = makeSlots([10, -5, -15, -2, 20]);
     const match = findCheapestWindow(slots, 30);

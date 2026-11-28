@@ -1,5 +1,10 @@
 import type { EleringSlot } from "../elering/schemas.js";
-import { SLOT_DURATION_MINUTES, SLOT_DURATION_SECONDS, formatPricePoint } from "./format.js";
+import {
+  SLOT_DURATION_MINUTES,
+  SLOT_DURATION_SECONDS,
+  formatAveragePricePoint,
+  toHundredths,
+} from "./format.js";
 
 export const MIN_WINDOW_MINUTES = SLOT_DURATION_MINUTES;
 export const MAX_WINDOW_MINUTES = 1440;
@@ -47,7 +52,7 @@ function sumWindowHundredths(
   for (let i = startIndex; i < startIndex + length; i += 1) {
     const slot = slots[i];
     if (slot !== undefined) {
-      sumHundredths += Math.round(slot.price * 100);
+      sumHundredths += toHundredths(slot.price);
     }
   }
   return sumHundredths;
@@ -109,7 +114,7 @@ export function findCheapestWindow(
     return null;
   }
 
-  const average = formatPricePoint(best.sumHundredths / (100 * windowSize));
+  const average = formatAveragePricePoint(best.sumHundredths, windowSize);
   return {
     windowStartTimestamp: firstSlot.timestamp,
     windowEndTimestamp: lastSlot.timestamp + SLOT_DURATION_SECONDS,

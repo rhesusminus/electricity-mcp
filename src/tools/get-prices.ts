@@ -10,11 +10,13 @@ import {
 } from "../prices/areas.js";
 import {
   SLOT_DURATION_MS,
+  formatAveragePricePoint,
   formatLocalDateTime,
   formatPricePoint,
   formatPriceSlot,
   formattedPriceSlotSchema,
   pricePointSchema,
+  toHundredths,
   type FormattedPriceSlot,
 } from "../prices/format.js";
 import {
@@ -83,7 +85,7 @@ function buildSummary(
 
   let minPrice = first.eurPerMwh;
   let maxPrice = first.eurPerMwh;
-  let sum = 0;
+  let sumHundredths = 0;
   for (const slot of slots) {
     if (slot.eurPerMwh < minPrice) {
       minPrice = slot.eurPerMwh;
@@ -91,12 +93,12 @@ function buildSummary(
     if (slot.eurPerMwh > maxPrice) {
       maxPrice = slot.eurPerMwh;
     }
-    sum += slot.eurPerMwh;
+    sumHundredths += toHundredths(slot.eurPerMwh);
   }
   return {
     min: formatPricePoint(minPrice),
     max: formatPricePoint(maxPrice),
-    average: formatPricePoint(sum / count),
+    average: formatAveragePricePoint(sumHundredths, count),
     count,
     expectedCount,
     complete,

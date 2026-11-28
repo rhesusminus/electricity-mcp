@@ -56,6 +56,55 @@ describe("get_prices tool", () => {
     }
   });
 
+  it("computes the same integer-hundredths average as find_cheapest_window on float-sensitive sums", async () => {
+    const getPrices = vi.fn(async (): Promise<EleringPricesByArea> =>
+      Promise.resolve({
+        ...makeEmptyPrices(),
+        ee: [
+          { timestamp: 1795824000, price: -15.04 },
+          { timestamp: 1795824900, price: 218.6 },
+          { timestamp: 1795825800, price: 7.95 },
+          { timestamp: 1795826700, price: 116.15 },
+        ],
+      }),
+    );
+    const { client, close } = await connectInMemory({
+      getCurrentPrice: vi.fn(),
+      getPrices,
+    });
+    try {
+      const pricesResult = await client.callTool({
+        name: "get_prices",
+        arguments: {
+          area: "EE",
+          start: "2026-11-28T00:00:00.000Z",
+          end: "2026-11-28T01:00:00.000Z",
+        },
+      });
+      assertToolSuccess(pricesResult);
+      const parsedPrices = getPricesOutputSchema.parse(pricesResult.structuredContent);
+      expect(parsedPrices.summary.average).toEqual({ eurPerMwh: 81.92, centsPerKwh: 8.192 });
+
+      const windowResult = await client.callTool({
+        name: "find_cheapest_window",
+        arguments: {
+          area: "EE",
+          durationMinutes: 60,
+          start: "2026-11-28T00:00:00.000Z",
+          end: "2026-11-28T01:00:00.000Z",
+        },
+      });
+      assertToolSuccess(windowResult);
+      expect(windowResult.structuredContent).toMatchObject({
+        found: true,
+        averageEurPerMwh: 81.92,
+        averageCentsPerKwh: 8.192,
+      });
+    } finally {
+      await close();
+    }
+  });
+
   it("defaults to today through tomorrow local time and reports unpublished tomorrow prices", async () => {
     const todaySlots = Array.from({ length: 96 }, (_, i) => ({
       timestamp: 1795816800 + i * 900, // 2026-11-27T22:00:00Z + i*15m
