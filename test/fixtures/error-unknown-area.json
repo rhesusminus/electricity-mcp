@@ -1,0 +1,1 @@
+{"status":"BAD_REQUEST","messages":["Method parameter 'group': Failed to convert value of type 'java.lang.String' to required type 'ee.elering.dashboard.electricity.nps.NpsCountry'; No enum constant ee.elering.dashboard.electricity.nps.NpsCountry.XX"]}
