@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ConsumptionError } from "../consumption/errors.js";
+import { BacktestInputError } from "./errors.js";
 
 export const MIN_CONTRACTS = 1;
 export const MAX_CONTRACTS = 10;
@@ -51,7 +51,7 @@ export function hasSpotContract(contracts: readonly ContractInput[]): boolean {
 
 export function validateContracts(contracts: readonly ContractInput[]): void {
   if (contracts.length < MIN_CONTRACTS || contracts.length > MAX_CONTRACTS) {
-    throw new ConsumptionError(
+    throw new BacktestInputError(
       `Expected between ${String(MIN_CONTRACTS)} and ${String(MAX_CONTRACTS)} contracts, got ${String(contracts.length)}.`,
     );
   }
@@ -61,7 +61,7 @@ export function validateContracts(contracts: readonly ContractInput[]): void {
 
   for (const contract of contracts) {
     if (seenNames.has(contract.name)) {
-      throw new ConsumptionError(
+      throw new BacktestInputError(
         `Duplicate contract name "${contract.name}": contract names must be unique.`,
       );
     }
@@ -70,7 +70,7 @@ export function validateContracts(contracts: readonly ContractInput[]): void {
     if (contract.isCurrent === true) {
       currentCount += 1;
       if (currentCount > 1) {
-        throw new ConsumptionError("At most one contract may set isCurrent=true.");
+        throw new BacktestInputError("At most one contract may set isCurrent=true.");
       }
     }
   }

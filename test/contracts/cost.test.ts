@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ConsumptionRow } from "../../src/consumption/datahub-csv.js";
-import { ConsumptionError } from "../../src/consumption/errors.js";
+import { BacktestInputError } from "../../src/contracts/errors.js";
 import {
   FI_15M_SWITCH_TIMESTAMP_SECONDS,
   computeMonthDaysCovered,
@@ -185,7 +185,7 @@ describe("priceContracts", () => {
         eleringSlots,
         contracts: [{ type: "spot", name: "Spot", marginCentsPerKwh: 0.5, monthlyFeeEur: 4 }],
       }),
-    ).toThrow(ConsumptionError);
+    ).toThrow(BacktestInputError);
     expect(() =>
       priceContracts({
         intervals,
@@ -301,7 +301,7 @@ describe("priceContracts", () => {
           { type: "fixed", name: "Same", priceCentsPerKwh: 9, monthlyFeeEur: 3 },
         ],
       }),
-    ).toThrow("Duplicate contract name");
+    ).toThrow(BacktestInputError);
 
     expect(() =>
       priceContracts({
@@ -313,6 +313,6 @@ describe("priceContracts", () => {
           { type: "fixed", name: "B", priceCentsPerKwh: 9, monthlyFeeEur: 3, isCurrent: true },
         ],
       }),
-    ).toThrow("At most one contract may set isCurrent=true");
+    ).toThrow(BacktestInputError);
   });
 });

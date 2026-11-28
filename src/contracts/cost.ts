@@ -1,5 +1,4 @@
 import type { ConsumptionRow } from "../consumption/datahub-csv.js";
-import { ConsumptionError } from "../consumption/errors.js";
 import type { EleringSlot } from "../elering/schemas.js";
 import { AREA_TIMEZONES } from "../prices/areas.js";
 import {
@@ -9,7 +8,13 @@ import {
   roundEur,
   roundKwh,
 } from "../prices/format.js";
-import { getLocalMidnight, listLocalMonths, type LocalMonthWindow } from "../prices/range.js";
+import {
+  RangeValidationError,
+  getLocalMidnight,
+  listLocalMonths,
+  type LocalMonthWindow,
+} from "../prices/range.js";
+import { BacktestInputError } from "./errors.js";
 import { hasSpotContract, validateContracts, type ContractInput } from "./schemas.js";
 import { vatRateAtMs } from "./vat.js";
 
@@ -138,7 +143,7 @@ export function computeMonthDaysCovered(
 
 function throwMissingPriceError(intervalStartMs: number): never {
   const startDate = new Date(intervalStartMs);
-  throw new ConsumptionError(
+  throw new BacktestInputError(
     `Missing FI spot price coverage for consumption interval starting at ${startDate.toISOString()} (${formatLocalDateTime(startDate, HELSINKI_TZ)} ${HELSINKI_TZ}).`,
   );
 }
@@ -222,7 +227,7 @@ function accumulateEnergyCosts(
     }
     const bucket = accumulators[monthIndex];
     if (bucket === undefined) {
-      throw new ConsumptionError(
+      throw new RangeValidationError(
         `Consumption interval at ${new Date(interval.startMs).toISOString()} falls outside the requested range.`,
       );
     }

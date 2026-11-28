@@ -1,16 +1,29 @@
 import { AREA_TIMEZONES } from "../prices/areas.js";
-import { getLocalMonthStart } from "../prices/range.js";
+import { getLocalMidnight } from "../prices/range.js";
 
 export interface VatPeriod {
   /** Inclusive start date in Europe/Helsinki (YYYY-MM-DD), or null for earliest period. */
   fromDate: string | null;
-  /** Exclusive UTC timestamp where this rate starts, or -Infinity for earliest period. */
+  /** Inclusive UTC timestamp (ms) where this rate starts, or -Infinity for earliest period. */
   startMs: number;
   /** Finnish VAT rate as a decimal (e.g. 0.255 for 25.5%). */
   rate: number;
 }
 
 const HELSINKI_TZ = AREA_TIMEZONES.FI;
+
+function parseHelsinkiDateStartMs(dateStr: string): number {
+  const [yearStr, monthStr, dayStr] = dateStr.split("-");
+  return getLocalMidnight(Number(yearStr), Number(monthStr), Number(dayStr), HELSINKI_TZ).getTime();
+}
+
+function makeVatPeriod(fromDate: string | null, rate: number): VatPeriod {
+  return {
+    fromDate,
+    startMs: fromDate === null ? Number.NEGATIVE_INFINITY : parseHelsinkiDateStartMs(fromDate),
+    rate,
+  };
+}
 
 /**
  * Finnish electricity VAT rates by delivery date in Europe/Helsinki (source: vero.fi):
@@ -20,22 +33,10 @@ const HELSINKI_TZ = AREA_TIMEZONES.FI;
  * - from 2024-09-01: 25.5%
  */
 export const FI_VAT_PERIODS: readonly VatPeriod[] = [
-  { fromDate: null, startMs: Number.NEGATIVE_INFINITY, rate: 0.24 },
-  {
-    fromDate: "2022-12-01",
-    startMs: getLocalMonthStart(2022, 12, HELSINKI_TZ).getTime(),
-    rate: 0.1,
-  },
-  {
-    fromDate: "2023-05-01",
-    startMs: getLocalMonthStart(2023, 5, HELSINKI_TZ).getTime(),
-    rate: 0.24,
-  },
-  {
-    fromDate: "2024-09-01",
-    startMs: getLocalMonthStart(2024, 9, HELSINKI_TZ).getTime(),
-    rate: 0.255,
-  },
+  makeVatPeriod(null, 0.24),
+  makeVatPeriod("2022-12-01", 0.1),
+  makeVatPeriod("2023-05-01", 0.24),
+  makeVatPeriod("2024-09-01", 0.255),
 ];
 
 export function vatRateAtMs(timestampMs: number): number {
