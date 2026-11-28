@@ -48,6 +48,17 @@ describe("findCheapestWindow", () => {
     expect(match?.averageEurPerMwh).toBe(15);
   });
 
+  it("breaks decimal ties in favour of the earliest window without float drift", () => {
+    const slots = makeSlots([0.1, 0.2, 0.3, 50, 0.3, 0.2, 0.1]);
+    const match = findCheapestWindow(slots, 45);
+
+    expect(match).not.toBeNull();
+    expect(match?.windowStartTimestamp).toBe(BASE_TS);
+    expect(match?.windowEndTimestamp).toBe(BASE_TS + 3 * STEP);
+    expect(match?.averageEurPerMwh).toBe(0.2);
+    expect(match?.averageCentsPerKwh).toBe(0.02);
+  });
+
   it("handles negative electricity prices", () => {
     const slots = makeSlots([10, -5, -15, -2, 20]);
     const match = findCheapestWindow(slots, 30);

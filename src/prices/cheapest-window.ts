@@ -43,27 +43,27 @@ function deduplicateSortedSlots(slots: readonly EleringSlot[]): EleringSlot[] {
   return unique;
 }
 
-function sumWindowPrices(
+function sumWindowHundredths(
   slots: readonly EleringSlot[],
   startIndex: number,
   length: number,
 ): number {
-  let sum = 0;
+  let sumHundredths = 0;
   for (let i = startIndex; i < startIndex + length; i += 1) {
     const slot = slots[i];
     if (slot !== undefined) {
-      sum += slot.price;
+      sumHundredths += Math.round(slot.price * 100);
     }
   }
-  return sum;
+  return sumHundredths;
 }
 
 function locateBestWindowStart(
   slots: readonly EleringSlot[],
   windowSize: number,
-): { startIndex: number; sum: number } | null {
+): { startIndex: number; sumHundredths: number } | null {
   let runStart = 0;
-  let best: { startIndex: number; sum: number } | null = null;
+  let best: { startIndex: number; sumHundredths: number } | null = null;
 
   for (let i = 0; i < slots.length; i += 1) {
     const current = slots[i];
@@ -78,9 +78,9 @@ function locateBestWindowStart(
 
     if (i - runStart + 1 >= windowSize) {
       const startIndex = i - windowSize + 1;
-      const sum = sumWindowPrices(slots, startIndex, windowSize);
-      if (best === null || sum < best.sum) {
-        best = { startIndex, sum };
+      const sumHundredths = sumWindowHundredths(slots, startIndex, windowSize);
+      if (best === null || sumHundredths < best.sumHundredths) {
+        best = { startIndex, sumHundredths };
       }
     }
   }
@@ -114,7 +114,7 @@ export function findCheapestWindow(
     return null;
   }
 
-  const rawAverageEur = best.sum / windowSize;
+  const rawAverageEur = best.sumHundredths / (100 * windowSize);
   return {
     windowStartTimestamp: firstSlot.timestamp,
     windowEndTimestamp: lastSlot.timestamp + SLOT_DURATION_SECONDS,
