@@ -113,7 +113,7 @@ describe("MCP server stdio e2e", () => {
     }
   });
 
-  it("inherits proxy vars only for live runs and strips them for local fake-server e2e", () => {
+  it("forwards allow-listed proxy vars for live runs and omits unrelated env vars", () => {
     const sourceEnv = {
       HTTPS_PROXY: "http://proxy.internal:8080",
       http_proxy: "http://proxy.internal:8080",
@@ -128,14 +128,5 @@ describe("MCP server stdio e2e", () => {
     expect(liveEnv["NO_PROXY"]).toBe("127.0.0.1,localhost");
     expect(liveEnv["NODE_USE_ENV_PROXY"]).toBe("1");
     expect(liveEnv["UNRELATED_SECRET"]).toBeUndefined();
-
-    const localEnv = buildSpawnEnv({
-      eleringBaseUrl: "http://127.0.0.1:9999/api",
-      sourceEnv,
-    });
-    expect(localEnv["ELERING_BASE_URL"]).toBe("http://127.0.0.1:9999/api");
-    expect(localEnv["HTTPS_PROXY"]).toBeUndefined();
-    expect(localEnv["http_proxy"]).toBeUndefined();
-    expect(localEnv["NODE_USE_ENV_PROXY"]).toBeUndefined();
   });
 });

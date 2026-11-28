@@ -123,15 +123,12 @@ export function buildSpawnEnv(options?: {
   sourceEnv?: Readonly<Record<string, string | undefined>> | undefined;
 }): Record<string, string> {
   const sourceEnv = options?.sourceEnv ?? process.env;
+  // getDefaultEnvironment() never inherits proxy vars; they are added below only for live runs.
   const env: Record<string, string> = {
     ...getDefaultEnvironment(),
   };
 
   if (options?.eleringBaseUrl !== undefined) {
-    // Keep local fake-server E2E hermetic even when proxy vars are set on the host.
-    for (const key of PROXY_ENV_VARS) {
-      Reflect.deleteProperty(env, key);
-    }
     env["ELERING_BASE_URL"] = options.eleringBaseUrl;
     return env;
   }
