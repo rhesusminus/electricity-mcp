@@ -1,14 +1,7 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { createEleringClient } from "../../src/elering/client.js";
 import { EleringError } from "../../src/elering/errors.js";
-
-const FIXTURES_DIR = resolve(import.meta.dirname, "../fixtures");
-
-function readFixture(name: string): string {
-  return readFileSync(resolve(FIXTURES_DIR, name), "utf8");
-}
+import { readFixture } from "../helpers/fixtures.js";
 
 function makeFakeFetch(
   handler: (url: string, init?: RequestInit) => Response | Promise<Response>,

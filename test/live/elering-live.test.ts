@@ -3,6 +3,7 @@ import { findCheapestWindowOutputSchema } from "../../src/tools/find-cheapest-wi
 import { getCurrentPriceOutputSchema } from "../../src/tools/get-current-price.js";
 import { getPricesOutputSchema } from "../../src/tools/get-prices.js";
 import { spawnBuiltServer, type SpawnedMcpClient } from "../e2e/helpers.js";
+import { assertToolSuccess } from "../helpers/mcp.js";
 
 describe("MCP server live tests against dashboard.elering.ee", () => {
   let mcp: SpawnedMcpClient;
@@ -21,7 +22,7 @@ describe("MCP server live tests against dashboard.elering.ee", () => {
       arguments: { area: "EE" },
     });
 
-    expect(result.isError).toBeFalsy();
+    assertToolSuccess(result);
     const parsed = getCurrentPriceOutputSchema.parse(result.structuredContent);
     expect(parsed.area).toBe("EE");
     expect(parsed.timeZone).toBe("Europe/Tallinn");
@@ -34,7 +35,7 @@ describe("MCP server live tests against dashboard.elering.ee", () => {
       arguments: { area: "EE" },
     });
 
-    expect(result.isError).toBeFalsy();
+    assertToolSuccess(result);
     const parsed = getPricesOutputSchema.parse(result.structuredContent);
     expect(parsed.area).toBe("EE");
     expect(parsed.slots.length).toBeGreaterThan(0);
@@ -47,7 +48,7 @@ describe("MCP server live tests against dashboard.elering.ee", () => {
       arguments: { area: "FI", durationMinutes: 120 },
     });
 
-    expect(result.isError).toBeFalsy();
+    assertToolSuccess(result);
     const parsed = findCheapestWindowOutputSchema.parse(result.structuredContent);
     expect(parsed.area).toBe("FI");
     expect(parsed.timeZone).toBe("Europe/Helsinki");

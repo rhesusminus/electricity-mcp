@@ -1,41 +1,7 @@
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it, vi } from "vitest";
 import type { EleringClient } from "../../src/elering/client.js";
 import { EleringError } from "../../src/elering/errors.js";
-import { createServer } from "../../src/server.js";
-
-function extractFirstText(content: unknown): string {
-  if (!Array.isArray(content)) {
-    return "";
-  }
-  const first: unknown = content[0];
-  if (
-    typeof first === "object" &&
-    first !== null &&
-    "text" in first &&
-    typeof first.text === "string"
-  ) {
-    return first.text;
-  }
-  return "";
-}
-
-async function connectInMemory(eleringClient: EleringClient): Promise<{
-  client: Client;
-  close: () => Promise<void>;
-}> {
-  const server = createServer({ eleringClient });
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  const client = new Client({ name: "unit-test-client", version: "0.1.0" });
-  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
-  return {
-    client,
-    close: async () => {
-      await Promise.all([client.close(), server.close()]);
-    },
-  };
-}
+import { assertToolSuccess, connectInMemory, extractFirstText } from "../helpers/mcp.js";
 
 describe("get_current_price tool", () => {
   it("defaults to EE and returns current slot with slotEnd and local time", async () => {
@@ -50,7 +16,7 @@ describe("get_current_price tool", () => {
     try {
       const result = await client.callTool({ name: "get_current_price", arguments: {} });
       expect(getCurrentPrice).toHaveBeenCalledWith("EE");
-      expect(result.isError).toBeFalsy();
+      assertToolSuccess(result);
       expect(result.structuredContent).toEqual({
         area: "EE",
         timeZone: "Europe/Tallinn",
@@ -85,6 +51,7 @@ describe("get_current_price tool", () => {
         arguments: { area: "FI" },
       });
       expect(getCurrentPrice).toHaveBeenCalledWith("FI");
+      assertToolSuccess(result);
       expect(result.structuredContent).toMatchObject({
         area: "FI",
         timeZone: "Europe/Helsinki",

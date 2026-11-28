@@ -1,43 +1,8 @@
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it, vi } from "vitest";
-import type { EleringClient } from "../../src/elering/client.js";
 import { EleringError } from "../../src/elering/errors.js";
 import type { EleringPricesByArea } from "../../src/elering/schemas.js";
-import { createServer } from "../../src/server.js";
 import { findCheapestWindowOutputSchema } from "../../src/tools/find-cheapest-window.js";
-
-function extractFirstText(content: unknown): string {
-  if (!Array.isArray(content)) {
-    return "";
-  }
-  const first: unknown = content[0];
-  if (
-    typeof first === "object" &&
-    first !== null &&
-    "text" in first &&
-    typeof first.text === "string"
-  ) {
-    return first.text;
-  }
-  return "";
-}
-
-async function connectInMemory(
-  eleringClient: EleringClient,
-  now?: () => Date,
-): Promise<{ client: Client; close: () => Promise<void> }> {
-  const server = createServer({ eleringClient, now });
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  const client = new Client({ name: "unit-test-client", version: "0.1.0" });
-  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
-  return {
-    client,
-    close: async () => {
-      await Promise.all([client.close(), server.close()]);
-    },
-  };
-}
+import { assertToolSuccess, connectInMemory, extractFirstText } from "../helpers/mcp.js";
 
 function makeEmptyPrices(): EleringPricesByArea {
   return { ee: [], fi: [], lv: [], lt: [] };
@@ -71,7 +36,7 @@ describe("find_cheapest_window tool", () => {
         },
       });
 
-      expect(result.isError).toBeFalsy();
+      assertToolSuccess(result);
       const parsed = findCheapestWindowOutputSchema.parse(result.structuredContent);
       expect(parsed.found).toBe(true);
       expect(parsed.area).toBe("FI");
@@ -113,12 +78,68 @@ describe("find_cheapest_window tool", () => {
         },
       });
 
-      expect(result.isError).toBeFalsy();
+      assertToolSuccess(result);
       const parsed = findCheapestWindowOutputSchema.parse(result.structuredContent);
       expect(parsed.found).toBe(false);
       expect(parsed.slots).toEqual([]);
       expect(parsed.message).toContain("Not enough published data in range");
       expect(extractFirstText(result.content)).toContain("Not enough published data in range");
+    } finally {
+      await close();
+    }
+  });
+
+  it("returns found=false without calling Elering when start is past the published horizon", async () => {
+    const now = new Date("2026-11-28T10:00:00.000Z");
+    const getPrices = vi.fn();
+    const { client, close } = await connectInMemory(
+      { getCurrentPrice: vi.fn(), getPrices },
+      () => now,
+    );
+    try {
+      const result = await client.callTool({
+        name: "find_cheapest_window",
+        arguments: {
+          area: "EE",
+          durationMinutes: 60,
+          start: "2026-12-01T00:00:00+02:00",
+        },
+      });
+
+      assertToolSuccess(result);
+      const parsed = findCheapestWindowOutputSchema.parse(result.structuredContent);
+      expect(parsed.found).toBe(false);
+      expect(parsed.slots).toEqual([]);
+      expect(parsed.message).toContain("beyond the published day-ahead horizon");
+      expect(getPrices).not.toHaveBeenCalled();
+    } finally {
+      await close();
+    }
+  });
+
+  it("returns found=false without calling Elering when range is shorter than duration", async () => {
+    const getPrices = vi.fn();
+    const { client, close } = await connectInMemory({
+      getCurrentPrice: vi.fn(),
+      getPrices,
+    });
+    try {
+      const result = await client.callTool({
+        name: "find_cheapest_window",
+        arguments: {
+          area: "EE",
+          durationMinutes: 120,
+          start: "2026-11-28T00:00:00.000Z",
+          end: "2026-11-28T01:00:00.000Z",
+        },
+      });
+
+      assertToolSuccess(result);
+      const parsed = findCheapestWindowOutputSchema.parse(result.structuredContent);
+      expect(parsed.found).toBe(false);
+      expect(parsed.slots).toEqual([]);
+      expect(parsed.message).toContain("shorter than 120 minutes");
+      expect(getPrices).not.toHaveBeenCalled();
     } finally {
       await close();
     }
@@ -145,7 +166,7 @@ describe("find_cheapest_window tool", () => {
         arguments: { durationMinutes: 30 },
       });
 
-      expect(result.isError).toBeFalsy();
+      assertToolSuccess(result);
       expect(getPrices).toHaveBeenCalledTimes(1);
       const parsed = findCheapestWindowOutputSchema.parse(result.structuredContent);
       expect(parsed.found).toBe(true);

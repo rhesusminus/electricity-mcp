@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { createServer as createHttpServer, type Server as HttpServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { resolve } from "node:path";
@@ -8,13 +7,23 @@ import {
   getDefaultEnvironment,
 } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { eleringPricesResponseSchema } from "../../src/elering/schemas.js";
+import { readFixture } from "../helpers/fixtures.js";
 
 const ROOT_DIR = resolve(import.meta.dirname, "../..");
-const FIXTURES_DIR = resolve(ROOT_DIR, "test/fixtures");
 export const DIST_ENTRY_PATH = resolve(ROOT_DIR, "dist/index.js");
 
-export function readFixture(name: string): string {
-  return readFileSync(resolve(FIXTURES_DIR, name), "utf8");
+export const PROXY_ENV_VARS = [
+  "HTTPS_PROXY",
+  "HTTP_PROXY",
+  "NO_PROXY",
+  "https_proxy",
+  "http_proxy",
+  "no_proxy",
+  "NODE_USE_ENV_PROXY",
+] as const;
+
+export interface FakeEleringServerOptions {
+  forceBadRequestFixture?: "error-bad-request.json" | "error-unknown-area.json" | undefined;
 }
 
 export interface FakeEleringServer {
@@ -22,7 +31,9 @@ export interface FakeEleringServer {
   close: () => Promise<void>;
 }
 
-export async function startFakeEleringServer(): Promise<FakeEleringServer> {
+export async function startFakeEleringServer(
+  options: FakeEleringServerOptions = {},
+): Promise<FakeEleringServer> {
   const currentFixture = readFixture("current-ee.json");
   const parsedPrices = eleringPricesResponseSchema.parse(
     JSON.parse(readFixture("prices-day.json")),
@@ -32,10 +43,20 @@ export async function startFakeEleringServer(): Promise<FakeEleringServer> {
   }
   const fixtureData = parsedPrices.data;
   const unknownAreaFixture = readFixture("error-unknown-area.json");
+  const forcedErrorBody =
+    options.forceBadRequestFixture !== undefined
+      ? readFixture(options.forceBadRequestFixture)
+      : undefined;
 
   const httpServer: HttpServer = createHttpServer((req, res) => {
     const reqUrl = new URL(req.url ?? "/", "http://127.0.0.1");
     res.setHeader("Content-Type", "application/json");
+
+    if (forcedErrorBody !== undefined) {
+      res.statusCode = 400;
+      res.end(forcedErrorBody);
+      return;
+    }
 
     if (/^\/api\/nps\/price\/(EE|FI|LV|LT)\/current$/.test(reqUrl.pathname)) {
       res.statusCode = 200;
@@ -97,6 +118,33 @@ export async function startFakeEleringServer(): Promise<FakeEleringServer> {
   };
 }
 
+export function buildSpawnEnv(options?: {
+  eleringBaseUrl?: string | undefined;
+  sourceEnv?: Readonly<Record<string, string | undefined>> | undefined;
+}): Record<string, string> {
+  const sourceEnv = options?.sourceEnv ?? process.env;
+  const env: Record<string, string> = {
+    ...getDefaultEnvironment(),
+  };
+
+  if (options?.eleringBaseUrl !== undefined) {
+    // Keep local fake-server E2E hermetic even when proxy vars are set on the host.
+    for (const key of PROXY_ENV_VARS) {
+      Reflect.deleteProperty(env, key);
+    }
+    env["ELERING_BASE_URL"] = options.eleringBaseUrl;
+    return env;
+  }
+
+  for (const key of PROXY_ENV_VARS) {
+    const value = sourceEnv[key];
+    if (value !== undefined) {
+      env[key] = value;
+    }
+  }
+  return env;
+}
+
 export interface SpawnedMcpClient {
   client: Client;
   close: () => Promise<void>;
@@ -105,12 +153,7 @@ export interface SpawnedMcpClient {
 export async function spawnBuiltServer(options?: {
   eleringBaseUrl?: string | undefined;
 }): Promise<SpawnedMcpClient> {
-  const env: Record<string, string> = {
-    ...getDefaultEnvironment(),
-  };
-  if (options?.eleringBaseUrl !== undefined) {
-    env["ELERING_BASE_URL"] = options.eleringBaseUrl;
-  }
+  const env = buildSpawnEnv({ eleringBaseUrl: options?.eleringBaseUrl });
 
   const transport = new StdioClientTransport({
     command: process.execPath,
