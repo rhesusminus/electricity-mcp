@@ -19,10 +19,11 @@ import type { EleringSlot } from "../elering/schemas.js";
 import { AREA_RESPONSE_KEYS, AREA_TIMEZONES } from "../prices/areas.js";
 import { formatLocalDateTime, roundTo } from "../prices/format.js";
 import {
+  RangeValidationError,
   listLocalMonths,
   parseIsoDateTime,
-  resolveTimeRange,
   toInclusiveApiEnd,
+  validateTimeRange,
   type TimeRange,
 } from "../prices/range.js";
 import type { ServerDeps } from "../server.js";
@@ -93,6 +94,10 @@ interface CompareArgs {
   end?: string | undefined;
 }
 
+function formatCoverage(coverageStart: Date, coverageEnd: Date): string {
+  return `${formatLocalDateTime(coverageStart, HELSINKI_TZ)} to ${formatLocalDateTime(coverageEnd, HELSINKI_TZ)} (${HELSINKI_TZ}) [${coverageStart.toISOString()} to ${coverageEnd.toISOString()}]`;
+}
+
 function assertRangeWithinCoverage(
   range: TimeRange,
   coverageStartMs: number,
@@ -101,10 +106,35 @@ function assertRangeWithinCoverage(
   if (range.start.getTime() < coverageStartMs || range.end.getTime() > coverageEndMs) {
     const covStart = new Date(coverageStartMs);
     const covEnd = new Date(coverageEndMs);
-    throw new ConsumptionError(
-      `Requested range ${formatLocalDateTime(range.start, HELSINKI_TZ)} to ${formatLocalDateTime(range.end, HELSINKI_TZ)} (${HELSINKI_TZ}) lies outside available consumption coverage: ${formatLocalDateTime(covStart, HELSINKI_TZ)} to ${formatLocalDateTime(covEnd, HELSINKI_TZ)} (${HELSINKI_TZ}) [${covStart.toISOString()} to ${covEnd.toISOString()}].`,
+    throw new RangeValidationError(
+      `Requested range ${formatLocalDateTime(range.start, HELSINKI_TZ)} to ${formatLocalDateTime(range.end, HELSINKI_TZ)} (${HELSINKI_TZ}) lies outside available consumption coverage: ${formatCoverage(covStart, covEnd)}.`,
     );
   }
+}
+
+function resolveCompareRange(
+  args: CompareArgs,
+  coverageStartMs: number,
+  coverageEndMs: number,
+): TimeRange {
+  const coverageStart = new Date(coverageStartMs);
+  const coverageEnd = new Date(coverageEndMs);
+  const startDate =
+    args.start !== undefined ? parseIsoDateTime(args.start, "start") : coverageStart;
+  const endDate = args.end !== undefined ? parseIsoDateTime(args.end, "end") : coverageEnd;
+
+  if (
+    (args.start === undefined || args.end === undefined) &&
+    endDate.getTime() - startDate.getTime() > MAX_COMPARE_RANGE_MS
+  ) {
+    throw new RangeValidationError(
+      `Consumption coverage (${formatCoverage(coverageStart, coverageEnd)}) exceeds the maximum allowed backtest span of ${String(MAX_COMPARE_RANGE_DAYS)} days. Pass explicit start and end parameters within this coverage.`,
+    );
+  }
+
+  const range = validateTimeRange(startDate, endDate, MAX_COMPARE_RANGE_MS);
+  assertRangeWithinCoverage(range, coverageStartMs, coverageEndMs);
+  return range;
 }
 
 function selectRowsInRange(
@@ -257,16 +287,7 @@ async function handleCompareContracts(
   }
 
   const loaded = await loadConsumptionFiles(args.files);
-  const coverageStart = new Date(loaded.coverageStartMs);
-  const coverageEnd = new Date(loaded.coverageEndMs);
-  const range = resolveTimeRange({
-    start: args.start,
-    end: args.end,
-    defaultStart: coverageStart,
-    defaultEnd: coverageEnd,
-    maxSpanMs: MAX_COMPARE_RANGE_MS,
-  });
-  assertRangeWithinCoverage(range, loaded.coverageStartMs, loaded.coverageEndMs);
+  const range = resolveCompareRange(args, loaded.coverageStartMs, loaded.coverageEndMs);
 
   const rangeStartMs = range.start.getTime();
   const rangeEndMs = range.end.getTime();

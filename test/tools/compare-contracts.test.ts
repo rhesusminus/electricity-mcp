@@ -237,4 +237,44 @@ describe("compare_contracts tool", () => {
       await close();
     }
   });
+
+  it("explains coverage, 731-day limit, and start/end when default coverage exceeds 731 days", async () => {
+    const multiYearFile = join(tempDir, "multi-year.csv");
+    await writeFile(
+      multiYearFile,
+      [
+        DATAHUB_CSV_HEADER,
+        `${FAKE_MPID};8716867000030;PT1H;kWh;BN01;2023-01-01T00:00:00Z;1,000000;OK`,
+        `${FAKE_MPID};8716867000030;PT1H;kWh;BN01;2026-01-01T00:00:00Z;1,000000;OK`,
+      ].join("\n"),
+      "utf8",
+    );
+
+    const getPrices = vi.fn();
+    const { client, close } = await connectInMemory({
+      getCurrentPrice: vi.fn(),
+      getPrices,
+    });
+    try {
+      const result = await client.callTool({
+        name: "compare_contracts",
+        arguments: {
+          files: [multiYearFile],
+          contracts: [{ type: "fixed", name: "Fixed", priceCentsPerKwh: 8, monthlyFeeEur: 3 }],
+        },
+      });
+
+      expect(result.isError).toBe(true);
+      const errorText = extractFirstText(result.content);
+      expect(errorText).toContain("2023-01-01T00:00:00.000Z");
+      expect(errorText).toContain("2026-01-01T01:00:00.000Z");
+      expect(errorText).toContain("731 days");
+      expect(errorText).toContain("start");
+      expect(errorText).toContain("end");
+      expect(errorText).not.toContain(FAKE_MPID);
+      expect(getPrices).not.toHaveBeenCalled();
+    } finally {
+      await close();
+    }
+  });
 });
