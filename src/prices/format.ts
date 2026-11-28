@@ -34,8 +34,15 @@ function normalizeZero(value: number): number {
 }
 
 export function roundTo(value: number, decimals: number): number {
+  if (!Number.isFinite(value) || value === 0) {
+    return 0;
+  }
   const factor = 10 ** decimals;
-  return normalizeZero(Math.round(value * factor) / factor);
+  const sign = value < 0 ? -1 : 1;
+  // Normalize binary float representation dust (e.g. 1.255 * 100 === 125.49999999999999)
+  // before half-away-from-zero rounding.
+  const absScaled = Number((Math.abs(value) * factor).toPrecision(12));
+  return normalizeZero((sign * Math.round(absScaled)) / factor);
 }
 
 export function roundEur(value: number): number {

@@ -93,9 +93,12 @@ describe("format", () => {
 
   it("rounds EUR, c/kWh, and kWh consistently without negative zero", () => {
     expect(roundEur(12.345)).toBe(12.35);
+    expect(roundEur(1.255)).toBe(1.26);
+    expect(roundEur(-1.255)).toBe(-1.26);
     expect(roundEur(-0.001)).toBe(0);
     expect(Object.is(roundEur(-0.001), -0)).toBe(false);
     expect(roundCentsPerKwh(8.1236)).toBe(8.124);
+    expect(roundCentsPerKwh(12.0575)).toBe(12.058);
     expect(roundKwh(0.1 + 0.2)).toBe(0.3);
     expect(formatLocalYearMonth(new Date("2025-09-30T21:00:00.000Z"), "Europe/Helsinki")).toBe(
       "2025-10",
