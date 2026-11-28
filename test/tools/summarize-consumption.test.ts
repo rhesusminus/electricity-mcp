@@ -73,7 +73,13 @@ describe("summarize_consumption tool", () => {
       expect(parsed.months).toEqual([
         { month: "2025-09", kWh: 360, complete: true, gapCount: 0 },
         { month: "2025-10", kWh: 0, complete: false, gapCount: 1 },
-        { month: "2025-11", kWh: 0.75, complete: false, gapCount: 1 },
+        {
+          month: "2025-11",
+          kWh: 0.75,
+          complete: false,
+          gapCount: 0,
+          coveredTo: "2025-11-01 00:30",
+        },
       ]);
       expect(parsed.gaps.totalCount).toBe(1);
       expect(parsed.gaps.truncated).toBe(false);
@@ -85,6 +91,7 @@ describe("summarize_consumption tool", () => {
       const text = extractFirstText(result.content);
       expect(text).toContain("Complete months (1): 2025-09");
       expect(text).toContain("Incomplete months (2): 2025-10");
+      expect(text).toContain("data ends 2025-11-01 00:30");
       expect(text).toContain("ARV=1");
       expect(text).not.toContain(FAKE_MPID);
     } finally {
@@ -143,6 +150,114 @@ describe("summarize_consumption tool", () => {
       expect(errorText).toContain("different metering points");
       expect(errorText).not.toContain("643000000000000000");
       expect(errorText).not.toContain("643000000000000001");
+    } finally {
+      await close();
+    }
+  });
+
+  it("distinguishes coverage-boundary cuts from real gaps in partly covered months", async () => {
+    // 1. Month cut by coverage end with no real gaps: 2026-11-01 00:00 to 2026-11-01 02:00 EET
+    const cutEndFile = join(tempDir, "cut-end.csv");
+    await writeFile(
+      cutEndFile,
+      [
+        DATAHUB_CSV_HEADER,
+        `${FAKE_MPID};8716867000030;PT1H;kWh;BN01;2026-10-31T22:00:00Z;1,000000;OK`,
+        `${FAKE_MPID};8716867000030;PT1H;kWh;BN01;2026-10-31T23:00:00Z;1,500000;OK`,
+      ].join("\n"),
+      "utf8",
+    );
+
+    // 2. Month cut by coverage start with no real gaps: 2025-09-30 22:00 to 2025-10-01 00:00 EEST
+    const cutStartFile = join(tempDir, "cut-start.csv");
+    await writeFile(
+      cutStartFile,
+      [
+        DATAHUB_CSV_HEADER,
+        `${FAKE_MPID};8716867000030;PT1H;kWh;BN01;2025-09-30T19:00:00Z;1,000000;OK`,
+        `${FAKE_MPID};8716867000030;PT1H;kWh;BN01;2025-09-30T20:00:00Z;1,000000;OK`,
+      ].join("\n"),
+      "utf8",
+    );
+
+    // 3. Month cut by coverage end AND containing a 1-hour real gap inside coverage:
+    //    2026-11-01 00:00..01:00, missing 01:00..02:00, 02:00..03:00 EET
+    const cutAndGapFile = join(tempDir, "cut-and-gap.csv");
+    await writeFile(
+      cutAndGapFile,
+      [
+        DATAHUB_CSV_HEADER,
+        `${FAKE_MPID};8716867000030;PT1H;kWh;BN01;2026-10-31T22:00:00Z;1,000000;OK`,
+        `${FAKE_MPID};8716867000030;PT1H;kWh;BN01;2026-11-01T00:00:00Z;2,000000;OK`,
+      ].join("\n"),
+      "utf8",
+    );
+
+    const { client, close } = await connectInMemory({
+      getCurrentPrice: vi.fn(),
+      getPrices: vi.fn(),
+    });
+    try {
+      const endRes = await client.callTool({
+        name: "summarize_consumption",
+        arguments: { files: [cutEndFile] },
+      });
+      assertToolSuccess(endRes);
+      const endParsed = summarizeConsumptionOutputSchema.parse(endRes.structuredContent);
+      expect(endParsed.gaps.totalCount).toBe(0);
+      expect(endParsed.months).toEqual([
+        {
+          month: "2026-11",
+          kWh: 2.5,
+          complete: false,
+          gapCount: 0,
+          coveredTo: "2026-11-01 02:00",
+        },
+      ]);
+      const endText = extractFirstText(endRes.content);
+      expect(endText).toContain("incomplete (data ends 2026-11-01 02:00)");
+      expect(endText).toContain("Gaps inside coverage: none.");
+      expect(endText).not.toContain("gap(s)");
+
+      const startRes = await client.callTool({
+        name: "summarize_consumption",
+        arguments: { files: [cutStartFile] },
+      });
+      assertToolSuccess(startRes);
+      const startParsed = summarizeConsumptionOutputSchema.parse(startRes.structuredContent);
+      expect(startParsed.gaps.totalCount).toBe(0);
+      expect(startParsed.months).toEqual([
+        {
+          month: "2025-09",
+          kWh: 2,
+          complete: false,
+          gapCount: 0,
+          coveredFrom: "2025-09-30 22:00",
+        },
+      ]);
+      const startText = extractFirstText(startRes.content);
+      expect(startText).toContain("incomplete (data starts 2025-09-30 22:00)");
+      expect(startText).toContain("Gaps inside coverage: none.");
+      expect(startText).not.toContain("gap(s)");
+
+      const bothRes = await client.callTool({
+        name: "summarize_consumption",
+        arguments: { files: [cutAndGapFile] },
+      });
+      assertToolSuccess(bothRes);
+      const bothParsed = summarizeConsumptionOutputSchema.parse(bothRes.structuredContent);
+      expect(bothParsed.gaps.totalCount).toBe(1);
+      expect(bothParsed.months).toEqual([
+        {
+          month: "2026-11",
+          kWh: 3,
+          complete: false,
+          gapCount: 1,
+          coveredTo: "2026-11-01 03:00",
+        },
+      ]);
+      const bothText = extractFirstText(bothRes.content);
+      expect(bothText).toContain("incomplete (1 gap(s), data ends 2026-11-01 03:00)");
     } finally {
       await close();
     }

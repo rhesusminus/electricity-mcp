@@ -24,7 +24,23 @@ const monthSummarySchema = z.object({
   month: z.string(),
   kWh: z.number(),
   complete: z.boolean(),
-  gapCount: z.number().int().nonnegative(),
+  gapCount: z
+    .number()
+    .int()
+    .nonnegative()
+    .describe("Number of missing-interval gaps inside overall coverage within this month."),
+  coveredFrom: z
+    .string()
+    .optional()
+    .describe(
+      "Local Europe/Helsinki start time when overall coverage begins after the start of this month.",
+    ),
+  coveredTo: z
+    .string()
+    .optional()
+    .describe(
+      "Local Europe/Helsinki end time when overall coverage ends before the end of this month.",
+    ),
 });
 
 const gapRangeSchema = z.object({
@@ -67,6 +83,8 @@ function buildMonthlySummaries(
   coverageEnd: Date,
   timeZone: string,
 ): SummarizeConsumptionOutput["months"] {
+  const coverageStartMs = coverageStart.getTime();
+  const coverageEndMs = coverageEnd.getTime();
   const monthWindows = listLocalMonths(coverageStart, coverageEnd, timeZone);
   const summaries: SummarizeConsumptionOutput["months"] = [];
   let rowIndex = 0;
@@ -91,12 +109,19 @@ function buildMonthlySummaries(
       scan += 1;
     }
 
-    const monthGaps = findConsumptionGaps(monthRows, monthStartMs, monthEndMs);
+    const coveredStartMs = Math.max(monthStartMs, coverageStartMs);
+    const coveredEndMs = Math.min(monthEndMs, coverageEndMs);
+    const startsLate = coverageStartMs > monthStartMs;
+    const endsEarly = coverageEndMs < monthEndMs;
+    const monthGaps = findConsumptionGaps(monthRows, coveredStartMs, coveredEndMs);
+
     summaries.push({
       month: window.month,
       kWh: roundKwh(kwhSum),
-      complete: monthGaps.length === 0,
+      complete: !startsLate && !endsEarly && monthGaps.length === 0,
       gapCount: monthGaps.length,
+      ...(startsLate ? { coveredFrom: formatLocalDateTime(coverageStart, timeZone) } : {}),
+      ...(endsEarly ? { coveredTo: formatLocalDateTime(coverageEnd, timeZone) } : {}),
     });
     rowIndex = scan;
   }
@@ -185,6 +210,20 @@ function formatGapsAndQualityLines(output: SummarizeConsumptionOutput): string[]
   return lines;
 }
 
+function formatMonthIncompleteReasons(month: SummarizeConsumptionOutput["months"][number]): string {
+  const reasons: string[] = [];
+  if (month.gapCount > 0) {
+    reasons.push(`${String(month.gapCount)} gap(s)`);
+  }
+  if (month.coveredFrom !== undefined) {
+    reasons.push(`data starts ${month.coveredFrom}`);
+  }
+  if (month.coveredTo !== undefined) {
+    reasons.push(`data ends ${month.coveredTo}`);
+  }
+  return reasons.join(", ");
+}
+
 function formatSummaryText(output: SummarizeConsumptionOutput): string {
   const completeMonths = output.months.filter((m) => m.complete).map((m) => m.month);
   const incompleteMonths = output.months.filter((m) => !m.complete);
@@ -199,7 +238,7 @@ function formatSummaryText(output: SummarizeConsumptionOutput): string {
 
   if (incompleteMonths.length > 0) {
     const details = incompleteMonths
-      .map((m) => `${m.month} (${m.kWh.toFixed(3)} kWh, ${String(m.gapCount)} gap(s))`)
+      .map((m) => `${m.month} (${m.kWh.toFixed(3)} kWh, ${formatMonthIncompleteReasons(m)})`)
       .join(", ");
     lines.push(`Incomplete months (${String(incompleteMonths.length)}): ${details}`);
   } else {
@@ -208,7 +247,9 @@ function formatSummaryText(output: SummarizeConsumptionOutput): string {
 
   lines.push("Monthly breakdown:");
   for (const month of output.months) {
-    const status = month.complete ? "complete" : `incomplete (${String(month.gapCount)} gap(s))`;
+    const status = month.complete
+      ? "complete"
+      : `incomplete (${formatMonthIncompleteReasons(month)})`;
     lines.push(`- ${month.month}: ${month.kWh.toFixed(3)} kWh [${status}]`);
   }
 
