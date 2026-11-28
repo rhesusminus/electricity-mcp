@@ -1,3 +1,4 @@
+import { SLOT_DURATION_MS } from "../prices/format.js";
 import { parseIsoDateTime, RangeValidationError } from "../prices/range.js";
 import { ConsumptionError } from "./errors.js";
 
@@ -11,7 +12,7 @@ export const RESOLUTIONS = ["PT15M", "PT1H"] as const;
 export type Resolution = (typeof RESOLUTIONS)[number];
 
 export const RESOLUTION_DURATION_MS: Readonly<Record<Resolution, number>> = {
-  PT15M: 15 * 60 * 1000,
+  PT15M: SLOT_DURATION_MS,
   PT1H: 60 * 60 * 1000,
 };
 

@@ -4,12 +4,11 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { ConsumptionRow } from "../consumption/datahub-csv.js";
 import { ConsumptionError } from "../consumption/errors.js";
 import {
-  MAX_CONSUMPTION_FILES,
-  MIN_CONSUMPTION_FILES,
+  consumptionFilesInputSchema,
   findConsumptionGaps,
   loadConsumptionFiles,
 } from "../consumption/load.js";
-import { priceContracts, type PricingResult } from "../contracts/cost.js";
+import { alignToPriceSlotStartMs, priceContracts, type PricingResult } from "../contracts/cost.js";
 import {
   contractsInputSchema,
   hasSpotContract,
@@ -30,18 +29,11 @@ import type { ServerDeps } from "../server.js";
 import { toToolErrorResult } from "./errors.js";
 
 const HELSINKI_TZ = AREA_TIMEZONES.FI;
-const HOUR_MS = 60 * 60 * 1000;
 export const MAX_COMPARE_RANGE_DAYS = 731;
 export const MAX_COMPARE_RANGE_MS = MAX_COMPARE_RANGE_DAYS * 24 * 60 * 60 * 1000;
 
 const compareContractsInputSchema = {
-  files: z
-    .array(z.string().min(1))
-    .min(MIN_CONSUMPTION_FILES)
-    .max(MAX_CONSUMPTION_FILES)
-    .describe(
-      "1 to 50 absolute paths to Fingrid Datahub consumption CSV files (.csv, max 50 MB each) from the same metering point.",
-    ),
+  files: consumptionFilesInputSchema,
   contracts: contractsInputSchema,
   start: z
     .string()
@@ -161,18 +153,14 @@ function collectWarnings(
   return warnings;
 }
 
-function floorToUtcHourMs(timestampMs: number): number {
-  return Math.floor(timestampMs / HOUR_MS) * HOUR_MS;
-}
-
 async function fetchMonthlyFiSpotSlots(deps: ServerDeps, range: TimeRange): Promise<EleringSlot[]> {
   const monthWindows = listLocalMonths(range.start, range.end, HELSINKI_TZ);
-  const flooredRangeStartMs = floorToUtcHourMs(range.start.getTime());
+  const alignedRangeStartMs = alignToPriceSlotStartMs(range.start.getTime());
   const rangeEndMs = range.end.getTime();
   const collected: EleringSlot[] = [];
 
   for (const month of monthWindows) {
-    const chunkStartMs = Math.max(month.start.getTime(), flooredRangeStartMs);
+    const chunkStartMs = Math.max(month.start.getTime(), alignedRangeStartMs);
     const chunkEndMs = Math.min(month.end.getTime(), rangeEndMs);
     if (chunkStartMs >= chunkEndMs) {
       continue;

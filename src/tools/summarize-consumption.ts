@@ -3,8 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { RESOLUTIONS, type ConsumptionRow } from "../consumption/datahub-csv.js";
 import {
-  MAX_CONSUMPTION_FILES,
-  MIN_CONSUMPTION_FILES,
+  consumptionFilesInputSchema,
   findConsumptionGaps,
   loadConsumptionFiles,
   type ConsumptionGap,
@@ -18,13 +17,7 @@ import { toToolErrorResult } from "./errors.js";
 export const MAX_REPORTED_GAPS = 20;
 
 const summarizeConsumptionInputSchema = {
-  files: z
-    .array(z.string().min(1))
-    .min(MIN_CONSUMPTION_FILES)
-    .max(MAX_CONSUMPTION_FILES)
-    .describe(
-      "1 to 50 absolute paths to Fingrid Datahub consumption CSV files (.csv, max 50 MB each) from the same metering point.",
-    ),
+  files: consumptionFilesInputSchema,
 };
 
 const monthSummarySchema = z.object({

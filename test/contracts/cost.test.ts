@@ -3,6 +3,7 @@ import type { ConsumptionRow } from "../../src/consumption/datahub-csv.js";
 import { BacktestInputError } from "../../src/contracts/errors.js";
 import {
   FI_15M_SWITCH_TIMESTAMP_SECONDS,
+  alignToPriceSlotStartMs,
   computeMonthDaysCovered,
   priceContracts,
 } from "../../src/contracts/cost.js";
@@ -314,5 +315,16 @@ describe("priceContracts", () => {
         ],
       }),
     ).toThrow(BacktestInputError);
+  });
+
+  it("aligns timestamps to hourly slots before the 2025-10-01 switch and 15-minute slots from it onward", () => {
+    // Before switch: 2025-09-30T21:30Z falls in hourly slot [21:00Z, 22:00Z)
+    expect(alignToPriceSlotStartMs(Date.parse("2025-09-30T21:30:00Z"))).toBe(
+      Date.parse("2025-09-30T21:00:00Z"),
+    );
+    // At and after switch: 2025-09-30T22:20Z falls in 15-min slot [22:15Z, 22:30Z)
+    expect(alignToPriceSlotStartMs(Date.parse("2025-09-30T22:20:00Z"))).toBe(
+      Date.parse("2025-09-30T22:15:00Z"),
+    );
   });
 });

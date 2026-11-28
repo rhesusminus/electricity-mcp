@@ -1,5 +1,6 @@
 import { readFile, stat } from "node:fs/promises";
 import { extname, isAbsolute } from "node:path";
+import { z } from "zod";
 import {
   parseDatahubCsv,
   type ConsumptionRow,
@@ -11,6 +12,14 @@ import { ConsumptionError } from "./errors.js";
 export const MIN_CONSUMPTION_FILES = 1;
 export const MAX_CONSUMPTION_FILES = 50;
 export const MAX_CONSUMPTION_FILE_BYTES = 50 * 1024 * 1024;
+
+export const consumptionFilesInputSchema = z
+  .array(z.string().min(1))
+  .min(MIN_CONSUMPTION_FILES)
+  .max(MAX_CONSUMPTION_FILES)
+  .describe(
+    "1 to 50 absolute paths to Fingrid Datahub consumption CSV files (.csv, max 50 MB each) from the same metering point.",
+  );
 
 export interface ConsumptionGap {
   startMs: number;

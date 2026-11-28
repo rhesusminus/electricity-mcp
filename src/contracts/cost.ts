@@ -1,7 +1,8 @@
-import type { ConsumptionRow } from "../consumption/datahub-csv.js";
+import { RESOLUTION_DURATION_MS, type ConsumptionRow } from "../consumption/datahub-csv.js";
 import type { EleringSlot } from "../elering/schemas.js";
 import { AREA_TIMEZONES } from "../prices/areas.js";
 import {
+  SLOT_DURATION_MS,
   eurPerMwhToCentsPerKwh,
   formatLocalDateTime,
   roundCentsPerKwh,
@@ -19,8 +20,7 @@ import { hasSpotContract, validateContracts, type ContractInput } from "./schema
 import { vatRateAtMs } from "./vat.js";
 
 const HELSINKI_TZ = AREA_TIMEZONES.FI;
-const HOUR_MS = 60 * 60 * 1000;
-const QUARTER_HOUR_MS = 15 * 60 * 1000;
+const HOUR_MS = RESOLUTION_DURATION_MS.PT1H;
 
 /**
  * Verified live against dashboard.elering.ee on 2026-11-28:
@@ -62,7 +62,7 @@ export interface PricingResult {
   periodDays: number;
   consumptionWeightedSpotCentsPerKwh: number | null;
   contracts: ContractPricingResult[];
-  /** Unrounded total difference vs current per contract name, used for yearly-equivalent text. */
+  /** Rounded yearly-equivalent total difference vs current contract in EUR (scaled to 365 days), keyed by contract name. */
   yearlyDifferenceVsCurrentEur: Readonly<Record<string, number>>;
 }
 
@@ -82,7 +82,16 @@ interface MonthAccumulator {
 }
 
 export function eleringSlotDurationMs(timestampSeconds: number): number {
-  return timestampSeconds < FI_15M_SWITCH_TIMESTAMP_SECONDS ? HOUR_MS : QUARTER_HOUR_MS;
+  return timestampSeconds < FI_15M_SWITCH_TIMESTAMP_SECONDS ? HOUR_MS : SLOT_DURATION_MS;
+}
+
+/**
+ * Floor a UTC timestamp (ms) to the start of the FI Elering price slot that covers it,
+ * using 60-minute slots before FI_15M_SWITCH_TIMESTAMP_SECONDS and 15-minute slots from it onward.
+ */
+export function alignToPriceSlotStartMs(timestampMs: number): number {
+  const slotMs = eleringSlotDurationMs(Math.floor(timestampMs / 1000));
+  return Math.floor(timestampMs / slotMs) * slotMs;
 }
 
 export function eleringSlotsToPriceIntervals(slots: readonly EleringSlot[]): PriceInterval[] {
