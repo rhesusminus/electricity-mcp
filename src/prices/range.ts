@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { EleringSlot } from "../elering/schemas.js";
 import { AREA_TIMEZONES, type Area } from "./areas.js";
 import { SLOT_DURATION_MS } from "./format.js";
 
@@ -172,4 +173,22 @@ export function getPublishedHorizonEnd(now: Date, area: Area): Date {
   const timeZone = AREA_TIMEZONES[area];
   const endOfTomorrow = getLocalDayStart(now, timeZone, 2);
   return new Date(endOfTomorrow.getTime() + 2 * 60 * 60 * 1000);
+}
+
+/**
+ * Filter slots to the half-open interval `[start, end)` and sort chronologically.
+ */
+export function filterSlotsInRange(
+  slots: readonly EleringSlot[],
+  start: Date,
+  end: Date,
+): EleringSlot[] {
+  const startMs = start.getTime();
+  const endMs = end.getTime();
+  return slots
+    .filter((slot) => {
+      const slotMs = slot.timestamp * 1000;
+      return slotMs >= startMs && slotMs < endMs;
+    })
+    .sort((a, b) => a.timestamp - b.timestamp);
 }

@@ -1,5 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { EleringClient } from "./elering/client.js";
+import { registerFindCheapestWindow } from "./tools/find-cheapest-window.js";
 import { registerGetCurrentPrice } from "./tools/get-current-price.js";
 import { registerGetPrices } from "./tools/get-prices.js";
 
@@ -19,6 +20,7 @@ export function createServer(deps: ServerDeps): McpServer {
 
   registerGetCurrentPrice(server, deps);
   registerGetPrices(server, deps);
+  registerFindCheapestWindow(server, deps);
 
   return server;
 }

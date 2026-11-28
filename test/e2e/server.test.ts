@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { findCheapestWindowOutputSchema } from "../../src/tools/find-cheapest-window.js";
 import { getCurrentPriceOutputSchema } from "../../src/tools/get-current-price.js";
 import { getPricesOutputSchema } from "../../src/tools/get-prices.js";
 import {
@@ -24,12 +25,15 @@ describe("MCP server stdio e2e", () => {
 
   it("lists registered tools with input and output schemas", async () => {
     const { tools } = await mcp.client.listTools();
-    for (const name of ["get_current_price", "get_prices"]) {
-      const tool = tools.find((t) => t.name === name);
-      expect(tool).toBeDefined();
-      expect(tool?.description).toContain("excludes VAT");
-      expect(tool?.inputSchema.type).toBe("object");
-      expect(tool?.outputSchema?.type).toBe("object");
+    expect(tools.map((t) => t.name).sort()).toEqual([
+      "find_cheapest_window",
+      "get_current_price",
+      "get_prices",
+    ]);
+    for (const tool of tools) {
+      expect(tool.description).toContain("excludes VAT");
+      expect(tool.inputSchema.type).toBe("object");
+      expect(tool.outputSchema?.type).toBe("object");
     }
   });
 
@@ -62,5 +66,26 @@ describe("MCP server stdio e2e", () => {
     expect(parsed.summary.count).toBe(96);
     expect(parsed.summary.expectedCount).toBe(96);
     expect(parsed.summary.complete).toBe(true);
+  });
+
+  it("executes find_cheapest_window over stdio against the fake Elering server", async () => {
+    const result = await mcp.client.callTool({
+      name: "find_cheapest_window",
+      arguments: {
+        area: "FI",
+        durationMinutes: 120,
+        start: "2026-11-28T00:00:00+02:00",
+        end: "2026-11-29T00:00:00+02:00",
+      },
+    });
+
+    expect(result.isError).toBeFalsy();
+    const parsed = findCheapestWindowOutputSchema.parse(result.structuredContent);
+    expect(parsed.found).toBe(true);
+    expect(parsed.area).toBe("FI");
+    expect(parsed.timeZone).toBe("Europe/Helsinki");
+    expect(parsed.slots).toHaveLength(8);
+    expect(parsed.windowStart).not.toBeNull();
+    expect(parsed.windowEnd).not.toBeNull();
   });
 });

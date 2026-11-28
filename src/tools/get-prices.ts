@@ -2,7 +2,6 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { EleringError } from "../elering/errors.js";
-import type { EleringSlot } from "../elering/schemas.js";
 import {
   AREA_NAMES,
   AREA_RESPONSE_KEYS,
@@ -22,6 +21,7 @@ import {
 import {
   RangeValidationError,
   countExpectedSlots,
+  filterSlotsInRange,
   getDefaultPricesRange,
   getLocalDayStart,
   resolveTimeRange,
@@ -75,17 +75,6 @@ export const getPricesOutputSchema = z.object({
 });
 
 export type GetPricesOutput = z.infer<typeof getPricesOutputSchema>;
-
-function filterAndSortSlots(slots: readonly EleringSlot[], start: Date, end: Date): EleringSlot[] {
-  const startMs = start.getTime();
-  const endMs = end.getTime();
-  return slots
-    .filter((slot) => {
-      const slotMs = slot.timestamp * 1000;
-      return slotMs >= startMs && slotMs < endMs;
-    })
-    .sort((a, b) => a.timestamp - b.timestamp);
-}
 
 function buildSummary(
   slots: readonly FormattedPriceSlot[],
@@ -194,7 +183,7 @@ export function registerGetPrices(server: McpServer, deps: ServerDeps): void {
           toInclusiveApiEnd(range.end),
         );
         const rawAreaSlots = pricesByArea[AREA_RESPONSE_KEYS[area]];
-        const filteredSlots = filterAndSortSlots(rawAreaSlots, range.start, range.end);
+        const filteredSlots = filterSlotsInRange(rawAreaSlots, range.start, range.end);
         const slots = filteredSlots.map((slot) => formatPriceSlot(slot, area));
         const expectedCount = countExpectedSlots(range.start, range.end);
         const summary = buildSummary(slots, expectedCount);

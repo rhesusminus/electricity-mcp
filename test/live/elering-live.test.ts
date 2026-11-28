@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { findCheapestWindowOutputSchema } from "../../src/tools/find-cheapest-window.js";
 import { getCurrentPriceOutputSchema } from "../../src/tools/get-current-price.js";
 import { getPricesOutputSchema } from "../../src/tools/get-prices.js";
 import { spawnBuiltServer, type SpawnedMcpClient } from "../e2e/helpers.js";
@@ -38,5 +39,22 @@ describe("MCP server live tests against dashboard.elering.ee", () => {
     expect(parsed.area).toBe("EE");
     expect(parsed.slots.length).toBeGreaterThan(0);
     expect(parsed.summary.count).toBe(parsed.slots.length);
+  });
+
+  it("fetches find_cheapest_window for FI with valid output shape", async () => {
+    const result = await mcp.client.callTool({
+      name: "find_cheapest_window",
+      arguments: { area: "FI", durationMinutes: 120 },
+    });
+
+    expect(result.isError).toBeFalsy();
+    const parsed = findCheapestWindowOutputSchema.parse(result.structuredContent);
+    expect(parsed.area).toBe("FI");
+    expect(parsed.timeZone).toBe("Europe/Helsinki");
+    if (parsed.found) {
+      expect(parsed.slots).toHaveLength(8);
+      expect(parsed.windowStart).not.toBeNull();
+      expect(parsed.windowEnd).not.toBeNull();
+    }
   });
 });
