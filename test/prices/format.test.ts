@@ -1,0 +1,44 @@
+import { describe, expect, it } from "vitest";
+import {
+  eurPerMwhToCentsPerKwh,
+  formatLocalDateTime,
+  formatPriceSlot,
+  roundToDecimals,
+} from "../../src/prices/format.js";
+
+describe("format", () => {
+  it("converts EUR/MWh to c/kWh rounded to 3 decimals", () => {
+    expect(eurPerMwhToCentsPerKwh(110.89)).toBe(11.089);
+    expect(eurPerMwhToCentsPerKwh(-5.12)).toBe(-0.512);
+    expect(eurPerMwhToCentsPerKwh(0)).toBe(0);
+    expect(eurPerMwhToCentsPerKwh(-0.0001)).toBe(0);
+    expect(eurPerMwhToCentsPerKwh(123.4567)).toBe(12.346);
+  });
+
+  it("avoids negative zero when rounding", () => {
+    expect(Object.is(roundToDecimals(-0.0001, 2), -0)).toBe(false);
+    expect(roundToDecimals(-0.0001, 2)).toBe(0);
+  });
+
+  it("formats local date-time in 24-hour clock including midnight as 00:00", () => {
+    const midnightTallinn = new Date("2026-11-27T22:00:00.000Z");
+    expect(formatLocalDateTime(midnightTallinn, "Europe/Tallinn")).toBe("2026-11-28 00:00");
+    expect(formatLocalDateTime(midnightTallinn, "Europe/Helsinki")).toBe("2026-11-28 00:00");
+  });
+
+  it("formats DST summer time correctly in Europe/Tallinn and Europe/Helsinki", () => {
+    const summerSlot = new Date("2026-07-01T21:15:00.000Z");
+    expect(formatLocalDateTime(summerSlot, "Europe/Tallinn")).toBe("2026-07-02 00:15");
+    expect(formatLocalDateTime(summerSlot, "Europe/Helsinki")).toBe("2026-07-02 00:15");
+  });
+
+  it("formats a price slot with UTC ISO, local time, EUR/MWh, and c/kWh", () => {
+    const formatted = formatPriceSlot({ timestamp: 1795824000, price: 150.12 }, "EE");
+    expect(formatted).toEqual({
+      start: "2026-11-28T00:00:00.000Z",
+      startLocal: "2026-11-28 02:00",
+      eurPerMwh: 150.12,
+      centsPerKwh: 15.012,
+    });
+  });
+});
