@@ -43,8 +43,22 @@ function formatZodIssues(issues: readonly z.core.$ZodIssue[]): string[] {
   });
 }
 
+async function readResponseText(response: Response, url: string): Promise<string> {
+  try {
+    return await response.text();
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new EleringError({
+      status: response.status,
+      messages: [`Failed to read response body: ${message}`],
+      url,
+      cause: error,
+    });
+  }
+}
+
 async function parseErrorResponse(response: Response, url: string): Promise<EleringError> {
-  const rawText = await response.text();
+  const rawText = await readResponseText(response, url);
   try {
     const parsedJson: unknown = JSON.parse(rawText);
     const parsedBody = eleringErrorBodySchema.safeParse(parsedJson);
@@ -90,8 +104,9 @@ async function fetchJson(
     throw await parseErrorResponse(response, url);
   }
 
+  const rawText = await readResponseText(response, url);
   try {
-    const body: unknown = await response.json();
+    const body: unknown = JSON.parse(rawText);
     return { status: response.status, body };
   } catch (error: unknown) {
     throw new EleringError({

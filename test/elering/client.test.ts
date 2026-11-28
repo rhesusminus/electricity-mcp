@@ -177,4 +177,36 @@ describe("createEleringClient", () => {
       messages: ["Request failed: fetch failed"],
     });
   });
+
+  it("wraps body-read failures on 200 responses as read failures instead of JSON errors", async () => {
+    const brokenStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.error(new Error("connection reset while reading body"));
+      },
+    });
+    const fetchFn = makeFakeFetch(() => new Response(brokenStream, { status: 200 }));
+    const client = createEleringClient({ fetch: fetchFn, baseUrl: "https://example.test/api" });
+
+    await expect(client.getCurrentPrice("EE")).rejects.toMatchObject({
+      name: "EleringError",
+      status: 200,
+      messages: ["Failed to read response body: connection reset while reading body"],
+    });
+  });
+
+  it("wraps body-read failures on non-2xx responses into EleringError", async () => {
+    const brokenStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.error(new Error("timeout reading error body"));
+      },
+    });
+    const fetchFn = makeFakeFetch(() => new Response(brokenStream, { status: 502 }));
+    const client = createEleringClient({ fetch: fetchFn, baseUrl: "https://example.test/api" });
+
+    await expect(client.getCurrentPrice("EE")).rejects.toMatchObject({
+      name: "EleringError",
+      status: 502,
+      messages: ["Failed to read response body: timeout reading error body"],
+    });
+  });
 });
