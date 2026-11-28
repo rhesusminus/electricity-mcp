@@ -12,7 +12,12 @@ function extractFirstText(content: unknown): string {
     return "";
   }
   const first: unknown = content[0];
-  if (typeof first === "object" && first !== null && "text" in first && typeof first.text === "string") {
+  if (
+    typeof first === "object" &&
+    first !== null &&
+    "text" in first &&
+    typeof first.text === "string"
+  ) {
     return first.text;
   }
   return "";
@@ -40,17 +45,16 @@ function makeEmptyPrices(): EleringPricesByArea {
 
 describe("find_cheapest_window tool", () => {
   it("finds the cheapest contiguous window and returns formatted local times", async () => {
-    const getPrices = vi.fn(
-      async (): Promise<EleringPricesByArea> =>
-        Promise.resolve({
-          ...makeEmptyPrices(),
-          fi: [
-            { timestamp: 1795824000, price: 90 },
-            { timestamp: 1795824900, price: 20 },
-            { timestamp: 1795825800, price: 10 },
-            { timestamp: 1795826700, price: 80 },
-          ],
-        }),
+    const getPrices = vi.fn(async (): Promise<EleringPricesByArea> =>
+      Promise.resolve({
+        ...makeEmptyPrices(),
+        fi: [
+          { timestamp: 1795824000, price: 90 },
+          { timestamp: 1795824900, price: 20 },
+          { timestamp: 1795825800, price: 10 },
+          { timestamp: 1795826700, price: 80 },
+        ],
+      }),
     );
     const { client, close } = await connectInMemory({
       getCurrentPrice: vi.fn(),
@@ -85,15 +89,14 @@ describe("find_cheapest_window tool", () => {
   });
 
   it("returns found=false (not an error) when not enough published data fits", async () => {
-    const getPrices = vi.fn(
-      async (): Promise<EleringPricesByArea> =>
-        Promise.resolve({
-          ...makeEmptyPrices(),
-          ee: [
-            { timestamp: 1795824000, price: 50 },
-            { timestamp: 1795824900, price: 60 },
-          ],
-        }),
+    const getPrices = vi.fn(async (): Promise<EleringPricesByArea> =>
+      Promise.resolve({
+        ...makeEmptyPrices(),
+        ee: [
+          { timestamp: 1795824000, price: 50 },
+          { timestamp: 1795824900, price: 60 },
+        ],
+      }),
     );
     const { client, close } = await connectInMemory({
       getCurrentPrice: vi.fn(),
@@ -123,15 +126,14 @@ describe("find_cheapest_window tool", () => {
 
   it("defaults to searching from now through the published horizon", async () => {
     const now = new Date("2026-11-28T00:00:00.000Z");
-    const getPrices = vi.fn(
-      async (): Promise<EleringPricesByArea> =>
-        Promise.resolve({
-          ...makeEmptyPrices(),
-          ee: [
-            { timestamp: 1795824000, price: 40 },
-            { timestamp: 1795824900, price: 20 },
-          ],
-        }),
+    const getPrices = vi.fn(async (): Promise<EleringPricesByArea> =>
+      Promise.resolve({
+        ...makeEmptyPrices(),
+        ee: [
+          { timestamp: 1795824000, price: 40 },
+          { timestamp: 1795824900, price: 20 },
+        ],
+      }),
     );
     const { client, close } = await connectInMemory(
       { getCurrentPrice: vi.fn(), getPrices },

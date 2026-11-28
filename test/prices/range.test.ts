@@ -70,10 +70,16 @@ describe("range validation and DST slot counting", () => {
 
   it("handles unaligned start and end times in countExpectedSlots", () => {
     expect(
-      countExpectedSlots(new Date("2026-11-28T00:07:00.000Z"), new Date("2026-11-28T01:00:00.000Z")),
+      countExpectedSlots(
+        new Date("2026-11-28T00:07:00.000Z"),
+        new Date("2026-11-28T01:00:00.000Z"),
+      ),
     ).toBe(3);
     expect(
-      countExpectedSlots(new Date("2026-11-28T00:02:00.000Z"), new Date("2026-11-28T00:10:00.000Z")),
+      countExpectedSlots(
+        new Date("2026-11-28T00:02:00.000Z"),
+        new Date("2026-11-28T00:10:00.000Z"),
+      ),
     ).toBe(0);
     expect(
       countExpectedSlots(

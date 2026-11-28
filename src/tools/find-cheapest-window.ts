@@ -151,7 +151,12 @@ function buildFoundResult(
 async function handleFindCheapestWindow(
   deps: ServerDeps,
   getNow: () => Date,
-  args: { area: Area; durationMinutes: number; start?: string | undefined; end?: string | undefined },
+  args: {
+    area: Area;
+    durationMinutes: number;
+    start?: string | undefined;
+    end?: string | undefined;
+  },
 ): Promise<CallToolResult> {
   const { area, durationMinutes, start, end } = args;
   const now = getNow();

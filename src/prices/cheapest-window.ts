@@ -43,7 +43,11 @@ function deduplicateSortedSlots(slots: readonly EleringSlot[]): EleringSlot[] {
   return unique;
 }
 
-function sumWindowPrices(slots: readonly EleringSlot[], startIndex: number, length: number): number {
+function sumWindowPrices(
+  slots: readonly EleringSlot[],
+  startIndex: number,
+  length: number,
+): number {
   let sum = 0;
   for (let i = startIndex; i < startIndex + length; i += 1) {
     const slot = slots[i];

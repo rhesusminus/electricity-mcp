@@ -37,7 +37,9 @@ export function parseIsoDateTime(value: string, fieldName: string): Date {
   }
   const timestamp = Date.parse(parsed.data);
   if (!Number.isFinite(timestamp)) {
-    throw new RangeValidationError(`Invalid ${fieldName} "${value}": could not be parsed as a date.`);
+    throw new RangeValidationError(
+      `Invalid ${fieldName} "${value}": could not be parsed as a date.`,
+    );
   }
   return new Date(timestamp);
 }
@@ -69,11 +71,8 @@ export function validateTimeRange(
 
 export function resolveTimeRange(options: ResolveTimeRangeOptions): TimeRange {
   const start =
-    options.start !== undefined
-      ? parseIsoDateTime(options.start, "start")
-      : options.defaultStart;
-  const end =
-    options.end !== undefined ? parseIsoDateTime(options.end, "end") : options.defaultEnd;
+    options.start !== undefined ? parseIsoDateTime(options.start, "start") : options.defaultStart;
+  const end = options.end !== undefined ? parseIsoDateTime(options.end, "end") : options.defaultEnd;
   return validateTimeRange(start, end, options.maxSpanMs ?? MAX_RANGE_MS);
 }
 

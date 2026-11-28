@@ -2,12 +2,7 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { EleringError } from "../elering/errors.js";
-import {
-  AREA_NAMES,
-  AREA_TIMEZONES,
-  DEFAULT_AREA,
-  areaSchema,
-} from "../prices/areas.js";
+import { AREA_NAMES, AREA_TIMEZONES, DEFAULT_AREA, areaSchema } from "../prices/areas.js";
 import {
   SLOT_DURATION_MS,
   formatLocalDateTime,
@@ -20,7 +15,9 @@ import type { ServerDeps } from "../server.js";
 const getCurrentPriceInputSchema = {
   area: areaSchema
     .default(DEFAULT_AREA)
-    .describe("Nord Pool bidding area: EE (Estonia), FI (Finland), LV (Latvia), or LT (Lithuania). Defaults to EE."),
+    .describe(
+      "Nord Pool bidding area: EE (Estonia), FI (Finland), LV (Latvia), or LT (Lithuania). Defaults to EE.",
+    ),
 };
 
 export const getCurrentPriceOutputSchema = formattedPriceSlotSchema.extend({

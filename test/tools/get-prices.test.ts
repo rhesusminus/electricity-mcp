@@ -12,7 +12,12 @@ function extractFirstText(content: unknown): string {
     return "";
   }
   const first: unknown = content[0];
-  if (typeof first === "object" && first !== null && "text" in first && typeof first.text === "string") {
+  if (
+    typeof first === "object" &&
+    first !== null &&
+    "text" in first &&
+    typeof first.text === "string"
+  ) {
     return first.text;
   }
   return "";
@@ -40,17 +45,16 @@ function makeEmptyPrices(): EleringPricesByArea {
 
 describe("get_prices tool", () => {
   it("computes summary and converts exclusive end to inclusive API end", async () => {
-    const getPrices = vi.fn(
-      async (): Promise<EleringPricesByArea> =>
-        Promise.resolve({
-          ...makeEmptyPrices(),
-          ee: [
-            { timestamp: 1795824000, price: 100 },
-            { timestamp: 1795824900, price: 50 },
-            { timestamp: 1795825800, price: 150 },
-            { timestamp: 1795826700, price: 100 },
-          ],
-        }),
+    const getPrices = vi.fn(async (): Promise<EleringPricesByArea> =>
+      Promise.resolve({
+        ...makeEmptyPrices(),
+        ee: [
+          { timestamp: 1795824000, price: 100 },
+          { timestamp: 1795824900, price: 50 },
+          { timestamp: 1795825800, price: 150 },
+          { timestamp: 1795826700, price: 100 },
+        ],
+      }),
     );
     const { client, close } = await connectInMemory({
       getCurrentPrice: vi.fn(),
@@ -92,12 +96,11 @@ describe("get_prices tool", () => {
       timestamp: 1795816800 + i * 900, // 2026-11-27T22:00:00Z + i*15m
       price: 80 + i,
     }));
-    const getPrices = vi.fn(
-      async (): Promise<EleringPricesByArea> =>
-        Promise.resolve({
-          ...makeEmptyPrices(),
-          fi: todaySlots,
-        }),
+    const getPrices = vi.fn(async (): Promise<EleringPricesByArea> =>
+      Promise.resolve({
+        ...makeEmptyPrices(),
+        fi: todaySlots,
+      }),
     );
     const { client, close } = await connectInMemory(
       { getCurrentPrice: vi.fn(), getPrices },

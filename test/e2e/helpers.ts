@@ -24,7 +24,9 @@ export interface FakeEleringServer {
 
 export async function startFakeEleringServer(): Promise<FakeEleringServer> {
   const currentFixture = readFixture("current-ee.json");
-  const parsedPrices = eleringPricesResponseSchema.parse(JSON.parse(readFixture("prices-day.json")));
+  const parsedPrices = eleringPricesResponseSchema.parse(
+    JSON.parse(readFixture("prices-day.json")),
+  );
   if (!parsedPrices.success) {
     throw new Error("Expected prices-day.json fixture to have success=true");
   }

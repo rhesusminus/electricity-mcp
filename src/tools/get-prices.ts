@@ -118,7 +118,9 @@ function formatPricesText(output: GetPricesOutput, now: Date): string {
   ];
 
   if (summary.min === null || summary.max === null || summary.average === null) {
-    lines.push(`No published prices available in this range (0 of ${String(summary.expectedCount)} slots).`);
+    lines.push(
+      `No published prices available in this range (0 of ${String(summary.expectedCount)} slots).`,
+    );
   } else {
     const first = slots[0];
     const last = slots[slots.length - 1];
@@ -146,7 +148,9 @@ function formatPricesText(output: GetPricesOutput, now: Date): string {
     );
   }
 
-  lines.push("Note: Raw Nord Pool exchange prices; exclude VAT, network fees, and retailer margin.");
+  lines.push(
+    "Note: Raw Nord Pool exchange prices; exclude VAT, network fees, and retailer margin.",
+  );
   return lines.join("\n");
 }
 

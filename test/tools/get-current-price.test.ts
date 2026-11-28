@@ -10,7 +10,12 @@ function extractFirstText(content: unknown): string {
     return "";
   }
   const first: unknown = content[0];
-  if (typeof first === "object" && first !== null && "text" in first && typeof first.text === "string") {
+  if (
+    typeof first === "object" &&
+    first !== null &&
+    "text" in first &&
+    typeof first.text === "string"
+  ) {
     return first.text;
   }
   return "";
@@ -34,7 +39,9 @@ async function connectInMemory(eleringClient: EleringClient): Promise<{
 
 describe("get_current_price tool", () => {
   it("defaults to EE and returns current slot with slotEnd and local time", async () => {
-    const getCurrentPrice = vi.fn(async () => Promise.resolve({ timestamp: 1795830300, price: 116 }));
+    const getCurrentPrice = vi.fn(async () =>
+      Promise.resolve({ timestamp: 1795830300, price: 116 }),
+    );
     const eleringClient: EleringClient = {
       getCurrentPrice,
       getPrices: vi.fn(),
@@ -64,14 +71,19 @@ describe("get_current_price tool", () => {
   });
 
   it("uses Europe/Helsinki for FI", async () => {
-    const getCurrentPrice = vi.fn(async () => Promise.resolve({ timestamp: 1795830300, price: -5.5 }));
+    const getCurrentPrice = vi.fn(async () =>
+      Promise.resolve({ timestamp: 1795830300, price: -5.5 }),
+    );
     const eleringClient: EleringClient = {
       getCurrentPrice,
       getPrices: vi.fn(),
     };
     const { client, close } = await connectInMemory(eleringClient);
     try {
-      const result = await client.callTool({ name: "get_current_price", arguments: { area: "FI" } });
+      const result = await client.callTool({
+        name: "get_current_price",
+        arguments: { area: "FI" },
+      });
       expect(getCurrentPrice).toHaveBeenCalledWith("FI");
       expect(result.structuredContent).toMatchObject({
         area: "FI",

@@ -104,7 +104,9 @@ async function fetchJson(
 }
 
 function parseApiPayload<T>(
-  schema: z.ZodType<{ success: true; data: T } | { success: false; messages?: string[] | undefined }>,
+  schema: z.ZodType<
+    { success: true; data: T } | { success: false; messages?: string[] | undefined }
+  >,
   body: unknown,
   status: number,
   url: string,
