@@ -1,10 +1,5 @@
 import type { EleringSlot } from "../elering/schemas.js";
-import {
-  SLOT_DURATION_MINUTES,
-  SLOT_DURATION_SECONDS,
-  eurPerMwhToCentsPerKwh,
-  roundToDecimals,
-} from "./format.js";
+import { SLOT_DURATION_MINUTES, SLOT_DURATION_SECONDS, formatPricePoint } from "./format.js";
 
 export const MIN_WINDOW_MINUTES = SLOT_DURATION_MINUTES;
 export const MAX_WINDOW_MINUTES = 1440;
@@ -114,12 +109,12 @@ export function findCheapestWindow(
     return null;
   }
 
-  const rawAverageEur = best.sumHundredths / (100 * windowSize);
+  const average = formatPricePoint(best.sumHundredths / (100 * windowSize));
   return {
     windowStartTimestamp: firstSlot.timestamp,
     windowEndTimestamp: lastSlot.timestamp + SLOT_DURATION_SECONDS,
-    averageEurPerMwh: roundToDecimals(rawAverageEur, 2),
-    averageCentsPerKwh: eurPerMwhToCentsPerKwh(rawAverageEur),
+    averageEurPerMwh: average.eurPerMwh,
+    averageCentsPerKwh: average.centsPerKwh,
     slots: matchedSlots,
   };
 }

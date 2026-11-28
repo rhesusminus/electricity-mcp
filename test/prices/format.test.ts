@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   eurPerMwhToCentsPerKwh,
   formatLocalDateTime,
+  formatPricePoint,
   formatPriceSlot,
+  getLocalDateTimeParts,
   roundToDecimals,
 } from "../../src/prices/format.js";
 
@@ -13,6 +15,28 @@ describe("format", () => {
     expect(eurPerMwhToCentsPerKwh(0)).toBe(0);
     expect(eurPerMwhToCentsPerKwh(-0.0001)).toBe(0);
     expect(eurPerMwhToCentsPerKwh(123.4567)).toBe(12.346);
+  });
+
+  it("formats a price point consistently from raw EUR/MWh", () => {
+    expect(formatPricePoint(100 / 3)).toEqual({
+      eurPerMwh: 33.33,
+      centsPerKwh: 3.333,
+    });
+    expect(formatPricePoint(-12.345)).toEqual({
+      eurPerMwh: -12.34,
+      centsPerKwh: -1.234,
+    });
+  });
+
+  it("extracts numeric local date-time parts", () => {
+    expect(getLocalDateTimeParts(new Date("2026-11-27T22:05:09.000Z"), "Europe/Tallinn")).toEqual({
+      year: 2026,
+      month: 11,
+      day: 28,
+      hour: 0,
+      minute: 5,
+      second: 9,
+    });
   });
 
   it("avoids negative zero when rounding", () => {

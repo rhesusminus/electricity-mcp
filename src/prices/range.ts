@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { EleringSlot } from "../elering/schemas.js";
 import { AREA_TIMEZONES, type Area } from "./areas.js";
-import { SLOT_DURATION_MS } from "./format.js";
+import { SLOT_DURATION_MS, getLocalDateTimeParts } from "./format.js";
 
 export const MAX_RANGE_DAYS = 7;
 export const MAX_RANGE_MS = MAX_RANGE_DAYS * 24 * 60 * 60 * 1000;
@@ -90,36 +90,6 @@ export function countExpectedSlots(start: Date, end: Date): number {
  */
 export function toInclusiveApiEnd(exclusiveEnd: Date): Date {
   return new Date(exclusiveEnd.getTime() - 1);
-}
-
-function getLocalDateTimeParts(
-  date: Date,
-  timeZone: string,
-): { year: number; month: number; day: number; hour: number; minute: number; second: number } {
-  const formatter = new Intl.DateTimeFormat("en-GB", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23",
-  });
-  const map = new Map<Intl.DateTimeFormatPartTypes, number>();
-  for (const part of formatter.formatToParts(date)) {
-    if (part.type !== "literal") {
-      map.set(part.type, Number(part.value));
-    }
-  }
-  return {
-    year: map.get("year") ?? 0,
-    month: map.get("month") ?? 1,
-    day: map.get("day") ?? 1,
-    hour: map.get("hour") ?? 0,
-    minute: map.get("minute") ?? 0,
-    second: map.get("second") ?? 0,
-  };
 }
 
 function getTimeZoneOffsetMs(utcDate: Date, timeZone: string): number {

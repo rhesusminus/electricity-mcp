@@ -1,7 +1,6 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { EleringError } from "../elering/errors.js";
 import { AREA_NAMES, AREA_TIMEZONES, DEFAULT_AREA, areaSchema } from "../prices/areas.js";
 import {
   SLOT_DURATION_MS,
@@ -11,6 +10,7 @@ import {
   formattedPriceSlotSchema,
 } from "../prices/format.js";
 import type { ServerDeps } from "../server.js";
+import { toToolErrorResult } from "./errors.js";
 
 const getCurrentPriceInputSchema = {
   area: areaSchema
@@ -74,13 +74,7 @@ export function registerGetCurrentPrice(server: McpServer, deps: ServerDeps): vo
           structuredContent,
         };
       } catch (error: unknown) {
-        if (error instanceof EleringError) {
-          return {
-            isError: true,
-            content: [{ type: "text", text: error.message }],
-          };
-        }
-        throw error;
+        return toToolErrorResult(error);
       }
     },
   );

@@ -1,0 +1,13 @@
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { EleringError } from "../elering/errors.js";
+import { RangeValidationError } from "../prices/range.js";
+
+export function toToolErrorResult(error: unknown): CallToolResult {
+  if (error instanceof EleringError || error instanceof RangeValidationError) {
+    return {
+      isError: true,
+      content: [{ type: "text", text: error.message }],
+    };
+  }
+  throw error;
+}

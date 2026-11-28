@@ -1,7 +1,6 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { EleringError } from "../elering/errors.js";
 import {
   AREA_NAMES,
   AREA_RESPONSE_KEYS,
@@ -11,15 +10,14 @@ import {
 } from "../prices/areas.js";
 import {
   SLOT_DURATION_MS,
-  eurPerMwhToCentsPerKwh,
   formatLocalDateTime,
+  formatPricePoint,
   formatPriceSlot,
   formattedPriceSlotSchema,
-  roundToDecimals,
+  pricePointSchema,
   type FormattedPriceSlot,
 } from "../prices/format.js";
 import {
-  RangeValidationError,
   countExpectedSlots,
   filterSlotsInRange,
   getDefaultPricesRange,
@@ -28,6 +26,7 @@ import {
   toInclusiveApiEnd,
 } from "../prices/range.js";
 import type { ServerDeps } from "../server.js";
+import { toToolErrorResult } from "./errors.js";
 
 const getPricesInputSchema = {
   area: areaSchema
@@ -49,15 +48,10 @@ const getPricesInputSchema = {
     ),
 };
 
-const priceSummaryPointSchema = z.object({
-  eurPerMwh: z.number(),
-  centsPerKwh: z.number(),
-});
-
 const pricesSummarySchema = z.object({
-  min: priceSummaryPointSchema.nullable(),
-  max: priceSummaryPointSchema.nullable(),
-  average: priceSummaryPointSchema.nullable(),
+  min: pricePointSchema.nullable(),
+  max: pricePointSchema.nullable(),
+  average: pricePointSchema.nullable(),
   count: z.number().int().nonnegative(),
   expectedCount: z.number().int().nonnegative(),
   complete: z.boolean(),
@@ -99,11 +93,10 @@ function buildSummary(
     }
     sum += slot.eurPerMwh;
   }
-  const avgEur = roundToDecimals(sum / count, 2);
   return {
-    min: { eurPerMwh: minPrice, centsPerKwh: eurPerMwhToCentsPerKwh(minPrice) },
-    max: { eurPerMwh: maxPrice, centsPerKwh: eurPerMwhToCentsPerKwh(maxPrice) },
-    average: { eurPerMwh: avgEur, centsPerKwh: eurPerMwhToCentsPerKwh(avgEur) },
+    min: formatPricePoint(minPrice),
+    max: formatPricePoint(maxPrice),
+    average: formatPricePoint(sum / count),
     count,
     expectedCount,
     complete,
@@ -209,13 +202,7 @@ export function registerGetPrices(server: McpServer, deps: ServerDeps): void {
           structuredContent,
         };
       } catch (error: unknown) {
-        if (error instanceof RangeValidationError || error instanceof EleringError) {
-          return {
-            isError: true,
-            content: [{ type: "text", text: error.message }],
-          };
-        }
-        throw error;
+        return toToolErrorResult(error);
       }
     },
   );

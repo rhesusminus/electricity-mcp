@@ -1,7 +1,6 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { EleringError } from "../elering/errors.js";
 import {
   AREA_NAMES,
   AREA_RESPONSE_KEYS,
@@ -23,7 +22,6 @@ import {
   formattedPriceSlotSchema,
 } from "../prices/format.js";
 import {
-  RangeValidationError,
   filterSlotsInRange,
   getPublishedHorizonEnd,
   parseIsoDateTime,
@@ -32,6 +30,7 @@ import {
   type TimeRange,
 } from "../prices/range.js";
 import type { ServerDeps } from "../server.js";
+import { toToolErrorResult } from "./errors.js";
 
 const findCheapestWindowInputSchema = {
   area: areaSchema
@@ -78,6 +77,45 @@ export const findCheapestWindowOutputSchema = z.object({
 });
 
 export type FindCheapestWindowOutput = z.infer<typeof findCheapestWindowOutputSchema>;
+
+interface SearchArgs {
+  area: Area;
+  durationMinutes: number;
+  start?: string | undefined;
+  end?: string | undefined;
+}
+
+type SearchRangeResolution =
+  | { ok: true; range: TimeRange }
+  | { ok: false; searchStart: Date; searchEnd: Date; message: string };
+
+function resolveSearchRange(args: SearchArgs, now: Date, timeZone: string): SearchRangeResolution {
+  const startDate = args.start !== undefined ? parseIsoDateTime(args.start, "start") : now;
+  const horizonEnd = getPublishedHorizonEnd(now, args.area);
+
+  if (args.end === undefined && startDate.getTime() >= horizonEnd.getTime()) {
+    return {
+      ok: false,
+      searchStart: startDate,
+      searchEnd: startDate,
+      message: `Not enough published data in range: ${formatLocalDateTime(startDate, timeZone)} (${timeZone}) is beyond the published day-ahead horizon. Tomorrow's prices normally appear around 13:00 CET.`,
+    };
+  }
+
+  const endDate = args.end !== undefined ? parseIsoDateTime(args.end, "end") : horizonEnd;
+  const range = validateTimeRange(startDate, endDate);
+
+  if (range.end.getTime() - range.start.getTime() < args.durationMinutes * 60 * 1000) {
+    return {
+      ok: false,
+      searchStart: range.start,
+      searchEnd: range.end,
+      message: `Not enough published data in range: the requested search range is shorter than ${String(args.durationMinutes)} minutes.`,
+    };
+  }
+
+  return { ok: true, range };
+}
 
 function buildNotFoundResult(options: {
   area: Area;
@@ -151,68 +189,46 @@ function buildFoundResult(
 async function handleFindCheapestWindow(
   deps: ServerDeps,
   getNow: () => Date,
-  args: {
-    area: Area;
-    durationMinutes: number;
-    start?: string | undefined;
-    end?: string | undefined;
-  },
+  args: SearchArgs,
 ): Promise<CallToolResult> {
-  const { area, durationMinutes, start, end } = args;
-  const now = getNow();
-  const timeZone = AREA_TIMEZONES[area];
-  const startDate = start !== undefined ? parseIsoDateTime(start, "start") : now;
-  const horizonEnd = getPublishedHorizonEnd(now, area);
-
-  if (end === undefined && startDate.getTime() >= horizonEnd.getTime()) {
+  const timeZone = AREA_TIMEZONES[args.area];
+  const resolved = resolveSearchRange(args, getNow(), timeZone);
+  if (!resolved.ok) {
     return buildNotFoundResult({
-      area,
+      area: args.area,
       timeZone,
-      durationMinutes,
-      searchStart: startDate,
-      searchEnd: startDate,
-      message: `Not enough published data in range: ${formatLocalDateTime(startDate, timeZone)} (${timeZone}) is beyond the published day-ahead horizon. Tomorrow's prices normally appear around 13:00 CET.`,
+      durationMinutes: args.durationMinutes,
+      searchStart: resolved.searchStart,
+      searchEnd: resolved.searchEnd,
+      message: resolved.message,
     });
   }
 
-  const endDate = end !== undefined ? parseIsoDateTime(end, "end") : horizonEnd;
-  const range = validateTimeRange(startDate, endDate);
-
-  if (range.end.getTime() - range.start.getTime() < durationMinutes * 60 * 1000) {
-    return buildNotFoundResult({
-      area,
-      timeZone,
-      durationMinutes,
-      searchStart: range.start,
-      searchEnd: range.end,
-      message: `Not enough published data in range: the requested search range is shorter than ${String(durationMinutes)} minutes.`,
-    });
-  }
-
+  const { range } = resolved;
   const pricesByArea = await deps.eleringClient.getPrices(
     range.start,
     toInclusiveApiEnd(range.end),
   );
   const areaSlots = filterSlotsInRange(
-    pricesByArea[AREA_RESPONSE_KEYS[area]],
+    pricesByArea[AREA_RESPONSE_KEYS[args.area]],
     range.start,
     range.end,
   );
-  const match = findCheapestWindow(areaSlots, durationMinutes);
+  const match = findCheapestWindow(areaSlots, args.durationMinutes);
 
   if (match === null) {
-    const neededSlots = durationMinutes / SLOT_DURATION_MINUTES;
+    const neededSlots = args.durationMinutes / SLOT_DURATION_MINUTES;
     return buildNotFoundResult({
-      area,
+      area: args.area,
       timeZone,
-      durationMinutes,
+      durationMinutes: args.durationMinutes,
       searchStart: range.start,
       searchEnd: range.end,
-      message: `Not enough published data in range to fit a contiguous ${String(durationMinutes)}-minute window (received ${String(areaSlots.length)} 15-minute slots; need ${String(neededSlots)} contiguous slots). Day-ahead prices for tomorrow normally appear around 13:00 CET.`,
+      message: `Not enough published data in range to fit a contiguous ${String(args.durationMinutes)}-minute window (received ${String(areaSlots.length)} 15-minute slots; need ${String(neededSlots)} contiguous slots). Day-ahead prices for tomorrow normally appear around 13:00 CET.`,
     });
   }
 
-  return buildFoundResult(area, timeZone, durationMinutes, range, match);
+  return buildFoundResult(args.area, timeZone, args.durationMinutes, range, match);
 }
 
 export function registerFindCheapestWindow(server: McpServer, deps: ServerDeps): void {
@@ -236,13 +252,7 @@ export function registerFindCheapestWindow(server: McpServer, deps: ServerDeps):
       try {
         return await handleFindCheapestWindow(deps, getNow, args);
       } catch (error: unknown) {
-        if (error instanceof RangeValidationError || error instanceof EleringError) {
-          return {
-            isError: true,
-            content: [{ type: "text", text: error.message }],
-          };
-        }
-        throw error;
+        return toToolErrorResult(error);
       }
     },
   );
