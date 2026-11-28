@@ -5,6 +5,8 @@ import {
   countExpectedSlots,
   getDefaultPricesRange,
   getLocalDayStart,
+  getLocalMonthStart,
+  listLocalMonths,
   parseIsoDateTime,
   resolveTimeRange,
   toInclusiveApiEnd,
@@ -121,5 +123,32 @@ describe("range validation and DST slot counting", () => {
     expect(toInclusiveApiEnd(new Date("2026-11-28T00:45:00.000Z")).toISOString()).toBe(
       "2026-11-28T00:44:59.999Z",
     );
+  });
+
+  it("lists Helsinki calendar months across DST transitions with exact UTC boundaries", () => {
+    const start = getLocalMonthStart(2025, 9, "Europe/Helsinki");
+    const end = getLocalMonthStart(2025, 11, "Europe/Helsinki");
+    expect(start.toISOString()).toBe("2025-08-31T21:00:00.000Z");
+    expect(end.toISOString()).toBe("2025-10-31T22:00:00.000Z");
+
+    const months = listLocalMonths(start, end, "Europe/Helsinki");
+    expect(months).toEqual([
+      {
+        month: "2025-09",
+        year: 2025,
+        monthNumber: 9,
+        start: new Date("2025-08-31T21:00:00.000Z"),
+        end: new Date("2025-09-30T21:00:00.000Z"),
+        daysInMonth: 30,
+      },
+      {
+        month: "2025-10",
+        year: 2025,
+        monthNumber: 10,
+        start: new Date("2025-09-30T21:00:00.000Z"),
+        end: new Date("2025-10-31T22:00:00.000Z"),
+        daysInMonth: 31,
+      },
+    ]);
   });
 });
