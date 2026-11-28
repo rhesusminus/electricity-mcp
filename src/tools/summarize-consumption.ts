@@ -157,6 +157,34 @@ function buildStructuredOutput(loaded: LoadedConsumption): SummarizeConsumptionO
   };
 }
 
+function formatGapsAndQualityLines(output: SummarizeConsumptionOutput): string[] {
+  const lines: string[] = [];
+
+  if (output.gaps.totalCount === 0) {
+    lines.push("Gaps inside coverage: none.");
+  } else {
+    const truncatedNote = output.gaps.truncated
+      ? ` (showing first ${String(output.gaps.ranges.length)})`
+      : "";
+    lines.push(`Gaps inside coverage: ${String(output.gaps.totalCount)}${truncatedNote}:`);
+    for (const gap of output.gaps.ranges) {
+      lines.push(`- ${gap.startLocal} to ${gap.endLocal} (${String(gap.durationMinutes)} min)`);
+    }
+  }
+
+  if (output.nonOkQuality.totalCount > 0) {
+    const breakdown = Object.entries(output.nonOkQuality.countsByValue)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([code, count]) => `${code}=${String(count)}`)
+      .join(", ");
+    lines.push(`Non-OK quality rows: ${String(output.nonOkQuality.totalCount)} (${breakdown}).`);
+  } else {
+    lines.push("Non-OK quality rows: none.");
+  }
+
+  return lines;
+}
+
 function formatSummaryText(output: SummarizeConsumptionOutput): string {
   const completeMonths = output.months.filter((m) => m.complete).map((m) => m.month);
   const incompleteMonths = output.months.filter((m) => !m.complete);
@@ -184,28 +212,7 @@ function formatSummaryText(output: SummarizeConsumptionOutput): string {
     lines.push(`- ${month.month}: ${month.kWh.toFixed(3)} kWh [${status}]`);
   }
 
-  if (output.gaps.totalCount === 0) {
-    lines.push("Gaps inside coverage: none.");
-  } else {
-    const truncatedNote = output.gaps.truncated
-      ? ` (showing first ${String(output.gaps.ranges.length)})`
-      : "";
-    lines.push(`Gaps inside coverage: ${String(output.gaps.totalCount)}${truncatedNote}:`);
-    for (const gap of output.gaps.ranges) {
-      lines.push(`- ${gap.startLocal} to ${gap.endLocal} (${String(gap.durationMinutes)} min)`);
-    }
-  }
-
-  if (output.nonOkQuality.totalCount > 0) {
-    const breakdown = Object.entries(output.nonOkQuality.countsByValue)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([code, count]) => `${code}=${String(count)}`)
-      .join(", ");
-    lines.push(`Non-OK quality rows: ${String(output.nonOkQuality.totalCount)} (${breakdown}).`);
-  } else {
-    lines.push("Non-OK quality rows: none.");
-  }
-
+  lines.push(...formatGapsAndQualityLines(output));
   return lines.join("\n");
 }
 

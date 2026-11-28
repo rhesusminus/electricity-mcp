@@ -222,6 +222,27 @@ function formatComparisonText(output: CompareContractsOutput, pricing: PricingRe
   return lines.join("\n");
 }
 
+function buildStructuredOutput(
+  range: TimeRange,
+  pricing: PricingResult,
+  warnings: readonly string[],
+): CompareContractsOutput {
+  return {
+    timeZone: HELSINKI_TZ,
+    period: {
+      start: range.start.toISOString(),
+      end: range.end.toISOString(),
+      startLocal: formatLocalDateTime(range.start, HELSINKI_TZ),
+      endLocal: formatLocalDateTime(range.end, HELSINKI_TZ),
+      days: roundTo(pricing.periodDays, 3),
+    },
+    totalKwh: pricing.totalKwh,
+    consumptionWeightedSpotCentsPerKwh: pricing.consumptionWeightedSpotCentsPerKwh,
+    contracts: pricing.contracts,
+    warnings: [...warnings],
+  };
+}
+
 async function handleCompareContracts(
   deps: ServerDeps,
   args: CompareArgs,
@@ -264,21 +285,7 @@ async function handleCompareContracts(
     eleringSlots,
   });
 
-  const structuredContent: CompareContractsOutput = {
-    timeZone: HELSINKI_TZ,
-    period: {
-      start: range.start.toISOString(),
-      end: range.end.toISOString(),
-      startLocal: formatLocalDateTime(range.start, HELSINKI_TZ),
-      endLocal: formatLocalDateTime(range.end, HELSINKI_TZ),
-      days: roundTo(pricing.periodDays, 3),
-    },
-    totalKwh: pricing.totalKwh,
-    consumptionWeightedSpotCentsPerKwh: pricing.consumptionWeightedSpotCentsPerKwh,
-    contracts: pricing.contracts,
-    warnings,
-  };
-
+  const structuredContent = buildStructuredOutput(range, pricing, warnings);
   return {
     content: [{ type: "text", text: formatComparisonText(structuredContent, pricing) }],
     structuredContent,

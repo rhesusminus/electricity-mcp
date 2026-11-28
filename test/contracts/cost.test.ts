@@ -6,6 +6,8 @@ import {
   alignToPriceSlotStartMs,
   computeMonthDaysCovered,
   priceContracts,
+  rankWithDifferences,
+  type EvaluatedContract,
 } from "../../src/contracts/cost.js";
 import type { EleringSlot } from "../../src/elering/schemas.js";
 import { getLocalMonthStart, listLocalMonths } from "../../src/prices/range.js";
@@ -326,5 +328,62 @@ describe("priceContracts", () => {
     expect(alignToPriceSlotStartMs(Date.parse("2025-09-30T22:20:00Z"))).toBe(
       Date.parse("2025-09-30T22:15:00Z"),
     );
+  });
+});
+
+function makeEvaluated(
+  inputIndex: number,
+  name: string,
+  unroundedTotalEur: number,
+  isCurrent = false,
+): EvaluatedContract {
+  return {
+    inputIndex,
+    unroundedTotalEur,
+    result: {
+      name,
+      type: "fixed",
+      isCurrent,
+      totalEur: Math.round(unroundedTotalEur * 100) / 100,
+      energyEur: Math.round(unroundedTotalEur * 100) / 100,
+      monthlyFeesEur: 0,
+      effectiveCentsPerKwh: 10,
+      months: [],
+    },
+  };
+}
+
+describe("rankWithDifferences", () => {
+  it("sorts cheapest first, preserves input order on ties, and computes differences vs current", () => {
+    const entries: EvaluatedContract[] = [
+      makeEvaluated(0, "Expensive", 150.0, true),
+      makeEvaluated(1, "Tie A", 100.0),
+      makeEvaluated(2, "Cheapest", 80.0),
+      makeEvaluated(3, "Tie B", 100.0),
+    ];
+
+    const { ranked, yearlyDifferenceVsCurrentEur } = rankWithDifferences(entries, 182.5);
+
+    expect(ranked.map((c) => c.name)).toEqual(["Cheapest", "Tie A", "Tie B", "Expensive"]);
+    expect(ranked.map((c) => c.differenceVsCurrentEur)).toEqual([-70, -50, -50, 0]);
+    expect(yearlyDifferenceVsCurrentEur).toEqual({
+      Cheapest: -140,
+      "Tie A": -100,
+      "Tie B": -100,
+      Expensive: 0,
+    });
+  });
+
+  it("omits differenceVsCurrentEur when no contract is marked current", () => {
+    const entries: EvaluatedContract[] = [
+      makeEvaluated(0, "Second", 120.0),
+      makeEvaluated(1, "First", 90.0),
+    ];
+
+    const { ranked, yearlyDifferenceVsCurrentEur } = rankWithDifferences(entries, 30);
+
+    expect(ranked.map((c) => c.name)).toEqual(["First", "Second"]);
+    expect(ranked.every((c) => c.differenceVsCurrentEur === undefined)).toBe(true);
+    expect(yearlyDifferenceVsCurrentEur).toEqual({});
   });
 });

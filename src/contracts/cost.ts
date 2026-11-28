@@ -81,6 +81,12 @@ interface MonthAccumulator {
   energyEurByContract: number[];
 }
 
+export interface EvaluatedContract {
+  inputIndex: number;
+  unroundedTotalEur: number;
+  result: ContractPricingResult;
+}
+
 export function eleringSlotDurationMs(timestampSeconds: number): number {
   return timestampSeconds < FI_15M_SWITCH_TIMESTAMP_SECONDS ? HOUR_MS : SLOT_DURATION_MS;
 }
@@ -216,6 +222,25 @@ function initMonthAccumulators(
   }));
 }
 
+function applyIntervalToContracts(
+  interval: ConsumptionRow,
+  contracts: readonly ContractInput[],
+  bucket: MonthAccumulator,
+  spotInclVatCentsPerKwh: number,
+): void {
+  for (let i = 0; i < contracts.length; i += 1) {
+    const contract = contracts[i];
+    if (contract === undefined) {
+      continue;
+    }
+    const cents =
+      contract.type === "spot"
+        ? interval.kwh * (spotInclVatCentsPerKwh + contract.marginCentsPerKwh)
+        : interval.kwh * contract.priceCentsPerKwh;
+    bucket.energyEurByContract[i] = (bucket.energyEurByContract[i] ?? 0) + cents / 100;
+  }
+}
+
 function accumulateEnergyCosts(
   intervals: readonly ConsumptionRow[],
   contracts: readonly ContractInput[],
@@ -254,81 +279,71 @@ function accumulateEnergyCosts(
 
     bucket.kwh += interval.kwh;
     totalKwh += interval.kwh;
-
-    for (let i = 0; i < contracts.length; i += 1) {
-      const contract = contracts[i];
-      if (contract === undefined) {
-        continue;
-      }
-      const cents =
-        contract.type === "spot"
-          ? interval.kwh * (spotInclVatCentsPerKwh + contract.marginCentsPerKwh)
-          : interval.kwh * contract.priceCentsPerKwh;
-      bucket.energyEurByContract[i] = (bucket.energyEurByContract[i] ?? 0) + cents / 100;
-    }
+    applyIntervalToContracts(interval, contracts, bucket, spotInclVatCentsPerKwh);
   }
 
   return { totalKwh, totalSpotInclVatCents };
 }
 
-function buildContractSummaries(
-  contracts: readonly ContractInput[],
+function evaluateContract(
+  contract: ContractInput,
+  contractIndex: number,
   accumulators: readonly MonthAccumulator[],
   totalKwh: number,
+): EvaluatedContract {
+  let totalEnergyEur = 0;
+  let totalFeesEur = 0;
+  const months: ContractMonthResult[] = accumulators.map((acc) => {
+    const energyEur = acc.energyEurByContract[contractIndex] ?? 0;
+    const feesEur = (contract.monthlyFeeEur * acc.daysCovered) / acc.window.daysInMonth;
+    totalEnergyEur += energyEur;
+    totalFeesEur += feesEur;
+    return {
+      month: acc.window.month,
+      kWh: roundKwh(acc.kwh),
+      energyEur: roundEur(energyEur),
+      feesEur: roundEur(feesEur),
+      totalEur: roundEur(energyEur + feesEur),
+    };
+  });
+
+  const totalEur = totalEnergyEur + totalFeesEur;
+  return {
+    inputIndex: contractIndex,
+    unroundedTotalEur: totalEur,
+    result: {
+      name: contract.name,
+      type: contract.type,
+      isCurrent: contract.isCurrent === true,
+      totalEur: roundEur(totalEur),
+      energyEur: roundEur(totalEnergyEur),
+      monthlyFeesEur: roundEur(totalFeesEur),
+      effectiveCentsPerKwh: totalKwh > 0 ? roundCentsPerKwh((totalEur * 100) / totalKwh) : null,
+      months,
+    },
+  };
+}
+
+export function rankWithDifferences(
+  evaluated: readonly EvaluatedContract[],
   periodDays: number,
 ): {
   ranked: ContractPricingResult[];
   yearlyDifferenceVsCurrentEur: Record<string, number>;
 } {
-  const evaluated = contracts.map((contract, contractIndex) => {
-    let totalEnergyEur = 0;
-    let totalFeesEur = 0;
-    const months: ContractMonthResult[] = accumulators.map((acc) => {
-      const energyEur = acc.energyEurByContract[contractIndex] ?? 0;
-      const feesEur = (contract.monthlyFeeEur * acc.daysCovered) / acc.window.daysInMonth;
-      totalEnergyEur += energyEur;
-      totalFeesEur += feesEur;
-      return {
-        month: acc.window.month,
-        kWh: roundKwh(acc.kwh),
-        energyEur: roundEur(energyEur),
-        feesEur: roundEur(feesEur),
-        totalEur: roundEur(energyEur + feesEur),
-      };
-    });
-
-    const totalEur = totalEnergyEur + totalFeesEur;
-    return {
-      inputIndex: contractIndex,
-      contract,
-      unroundedTotalEur: totalEur,
-      result: {
-        name: contract.name,
-        type: contract.type,
-        isCurrent: contract.isCurrent === true,
-        totalEur: roundEur(totalEur),
-        energyEur: roundEur(totalEnergyEur),
-        monthlyFeesEur: roundEur(totalFeesEur),
-        effectiveCentsPerKwh: totalKwh > 0 ? roundCentsPerKwh((totalEur * 100) / totalKwh) : null,
-        months,
-      } satisfies ContractPricingResult,
-    };
-  });
-
-  const currentEntry = evaluated.find((entry) => entry.contract.isCurrent === true);
+  const currentEntry = evaluated.find((entry) => entry.result.isCurrent);
   const yearlyDifferenceVsCurrentEur: Record<string, number> = {};
-
-  evaluated.sort(
+  const sorted = [...evaluated].sort(
     (a, b) => a.unroundedTotalEur - b.unroundedTotalEur || a.inputIndex - b.inputIndex,
   );
 
-  const ranked = evaluated.map((entry): ContractPricingResult => {
+  const ranked = sorted.map((entry): ContractPricingResult => {
     if (currentEntry === undefined) {
       return entry.result;
     }
     const diffEur = entry.unroundedTotalEur - currentEntry.unroundedTotalEur;
     if (periodDays > 0) {
-      yearlyDifferenceVsCurrentEur[entry.contract.name] = roundEur((diffEur * 365) / periodDays);
+      yearlyDifferenceVsCurrentEur[entry.result.name] = roundEur((diffEur * 365) / periodDays);
     }
     return {
       ...entry.result,
@@ -361,12 +376,10 @@ export function priceContracts(options: PriceContractsOptions): PricingResult {
     priceIntervals,
   );
 
-  const { ranked, yearlyDifferenceVsCurrentEur } = buildContractSummaries(
-    options.contracts,
-    accumulators,
-    totalKwh,
-    periodDays,
+  const evaluated = options.contracts.map((contract, index) =>
+    evaluateContract(contract, index, accumulators, totalKwh),
   );
+  const { ranked, yearlyDifferenceVsCurrentEur } = rankWithDifferences(evaluated, periodDays);
 
   const consumptionWeightedSpotCentsPerKwh =
     needsSpot && totalKwh > 0 ? roundCentsPerKwh(totalSpotInclVatCents / totalKwh) : null;

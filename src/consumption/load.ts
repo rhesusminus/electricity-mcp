@@ -204,6 +204,26 @@ function combineParsedFiles(parsedFiles: readonly ParsedDatahubCsv[]): Consumpti
   return mergeAndDeduplicateRows(allRows);
 }
 
+async function readAndParseFile(filePath: string): Promise<ParsedDatahubCsv> {
+  let text: string;
+  try {
+    text = await readFile(filePath, "utf8");
+  } catch (error: unknown) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new ConsumptionError(`Failed to read consumption file "${filePath}": ${detail}`, {
+      cause: error,
+    });
+  }
+  try {
+    return parseDatahubCsv(text);
+  } catch (error: unknown) {
+    if (error instanceof ConsumptionError) {
+      throw new ConsumptionError(`Error in "${filePath}": ${error.message}`, { cause: error });
+    }
+    throw error;
+  }
+}
+
 export async function loadConsumptionFiles(files: readonly string[]): Promise<LoadedConsumption> {
   if (files.length < MIN_CONSUMPTION_FILES || files.length > MAX_CONSUMPTION_FILES) {
     throw new ConsumptionError(
@@ -217,23 +237,7 @@ export async function loadConsumptionFiles(files: readonly string[]): Promise<Lo
 
   const parsedFiles: ParsedDatahubCsv[] = [];
   for (const filePath of files) {
-    let text: string;
-    try {
-      text = await readFile(filePath, "utf8");
-    } catch (error: unknown) {
-      const detail = error instanceof Error ? error.message : String(error);
-      throw new ConsumptionError(`Failed to read consumption file "${filePath}": ${detail}`, {
-        cause: error,
-      });
-    }
-    try {
-      parsedFiles.push(parseDatahubCsv(text));
-    } catch (error: unknown) {
-      if (error instanceof ConsumptionError) {
-        throw new ConsumptionError(`Error in "${filePath}": ${error.message}`, { cause: error });
-      }
-      throw error;
-    }
+    parsedFiles.push(await readAndParseFile(filePath));
   }
 
   const rows = combineParsedFiles(parsedFiles);
