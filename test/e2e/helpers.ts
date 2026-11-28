@@ -7,6 +7,7 @@ import {
   StdioClientTransport,
   getDefaultEnvironment,
 } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { eleringPricesResponseSchema } from "../../src/elering/schemas.js";
 
 const ROOT_DIR = resolve(import.meta.dirname, "../..");
 const FIXTURES_DIR = resolve(ROOT_DIR, "test/fixtures");
@@ -23,7 +24,11 @@ export interface FakeEleringServer {
 
 export async function startFakeEleringServer(): Promise<FakeEleringServer> {
   const currentFixture = readFixture("current-ee.json");
-  const pricesFixture = readFixture("prices-day.json");
+  const parsedPrices = eleringPricesResponseSchema.parse(JSON.parse(readFixture("prices-day.json")));
+  if (!parsedPrices.success) {
+    throw new Error("Expected prices-day.json fixture to have success=true");
+  }
+  const fixtureData = parsedPrices.data;
   const unknownAreaFixture = readFixture("error-unknown-area.json");
 
   const httpServer: HttpServer = createHttpServer((req, res) => {
@@ -37,8 +42,26 @@ export async function startFakeEleringServer(): Promise<FakeEleringServer> {
     }
 
     if (reqUrl.pathname === "/api/nps/price") {
+      const startParam = reqUrl.searchParams.get("start");
+      const endParam = reqUrl.searchParams.get("end");
+      const startMs = startParam !== null ? Date.parse(startParam) : Number.NEGATIVE_INFINITY;
+      const endMs = endParam !== null ? Date.parse(endParam) : Number.POSITIVE_INFINITY;
+      const inRange = (slot: { timestamp: number; price: number }): boolean => {
+        const slotMs = slot.timestamp * 1000;
+        return slotMs >= startMs && slotMs <= endMs;
+      };
       res.statusCode = 200;
-      res.end(pricesFixture);
+      res.end(
+        JSON.stringify({
+          success: true,
+          data: {
+            ee: fixtureData.ee.filter(inRange),
+            fi: fixtureData.fi.filter(inRange),
+            lv: fixtureData.lv.filter(inRange),
+            lt: fixtureData.lt.filter(inRange),
+          },
+        }),
+      );
       return;
     }
 

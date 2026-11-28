@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getCurrentPriceOutputSchema } from "../../src/tools/get-current-price.js";
+import { getPricesOutputSchema } from "../../src/tools/get-prices.js";
 import {
   spawnBuiltServer,
   startFakeEleringServer,
@@ -23,11 +24,13 @@ describe("MCP server stdio e2e", () => {
 
   it("lists registered tools with input and output schemas", async () => {
     const { tools } = await mcp.client.listTools();
-    const currentTool = tools.find((tool) => tool.name === "get_current_price");
-    expect(currentTool).toBeDefined();
-    expect(currentTool?.description).toContain("excludes VAT");
-    expect(currentTool?.inputSchema.type).toBe("object");
-    expect(currentTool?.outputSchema?.type).toBe("object");
+    for (const name of ["get_current_price", "get_prices"]) {
+      const tool = tools.find((t) => t.name === name);
+      expect(tool).toBeDefined();
+      expect(tool?.description).toContain("excludes VAT");
+      expect(tool?.inputSchema.type).toBe("object");
+      expect(tool?.outputSchema?.type).toBe("object");
+    }
   });
 
   it("executes get_current_price over stdio against the fake Elering server", async () => {
@@ -41,5 +44,23 @@ describe("MCP server stdio e2e", () => {
     expect(parsed.area).toBe("EE");
     expect(parsed.timeZone).toBe("Europe/Tallinn");
     expect(Date.parse(parsed.slotEnd) - Date.parse(parsed.start)).toBe(15 * 60 * 1000);
+  });
+
+  it("executes get_prices over stdio against the fake Elering server", async () => {
+    const result = await mcp.client.callTool({
+      name: "get_prices",
+      arguments: {
+        area: "EE",
+        start: "2026-11-28T00:00:00+02:00",
+        end: "2026-11-29T00:00:00+02:00",
+      },
+    });
+
+    expect(result.isError).toBeFalsy();
+    const parsed = getPricesOutputSchema.parse(result.structuredContent);
+    expect(parsed.slots).toHaveLength(96);
+    expect(parsed.summary.count).toBe(96);
+    expect(parsed.summary.expectedCount).toBe(96);
+    expect(parsed.summary.complete).toBe(true);
   });
 });
