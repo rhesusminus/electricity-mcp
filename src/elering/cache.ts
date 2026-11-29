@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { AREAS, AREA_RESPONSE_KEYS, type Area, type LowercaseArea } from "../prices/areas.js";
+import { filterSlotsInRange } from "../prices/range.js";
 import type { EleringClient } from "./client.js";
 import {
   eleringPricesByAreaSchema,
@@ -108,17 +109,12 @@ function isCompleteDay(data: EleringPricesByArea, dayStartMs: number): boolean {
   return AREA_KEYS.every((key) => isCompleteAreaDay(data[key], expectedTimestamps));
 }
 
-function sliceAreaSlots(
-  slots: readonly EleringSlot[],
-  startMs: number,
-  endMs: number,
-): EleringSlot[] {
-  return slots
-    .filter((slot) => {
-      const slotMs = slot.timestamp * 1000;
-      return slotMs >= startMs && slotMs < endMs;
-    })
-    .sort((a, b) => a.timestamp - b.timestamp);
+function mapPricesByArea(build: (key: LowercaseArea) => EleringSlot[]): EleringPricesByArea {
+  const result: EleringPricesByArea = { ee: [], fi: [], lv: [], lt: [] };
+  for (const key of AREA_KEYS) {
+    result[key] = build(key);
+  }
+  return result;
 }
 
 function sliceAndSortDay(
@@ -126,12 +122,9 @@ function sliceAndSortDay(
   startMs: number,
   endMs: number,
 ): EleringPricesByArea {
-  return {
-    ee: sliceAreaSlots(data.ee, startMs, endMs),
-    fi: sliceAreaSlots(data.fi, startMs, endMs),
-    lv: sliceAreaSlots(data.lv, startMs, endMs),
-    lt: sliceAreaSlots(data.lt, startMs, endMs),
-  };
+  const start = new Date(startMs);
+  const end = new Date(endMs);
+  return mapPricesByArea((key) => filterSlotsInRange(data[key], start, end));
 }
 
 function groupMissRuns(missedDays: readonly UtcDay[]): UtcDay[][] {
@@ -174,12 +167,7 @@ function mergeAndFilterPrices(
   startMs: number,
   endMs: number,
 ): EleringPricesByArea {
-  return {
-    ee: mergeAreaSlots(chunks, "ee", startMs, endMs),
-    fi: mergeAreaSlots(chunks, "fi", startMs, endMs),
-    lv: mergeAreaSlots(chunks, "lv", startMs, endMs),
-    lt: mergeAreaSlots(chunks, "lt", startMs, endMs),
-  };
+  return mapPricesByArea((key) => mergeAreaSlots(chunks, key, startMs, endMs));
 }
 
 async function readDayCache(pricesDir: string, day: UtcDay): Promise<EleringPricesByArea | null> {
