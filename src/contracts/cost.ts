@@ -1,8 +1,8 @@
-import { RESOLUTION_DURATION_MS, type ConsumptionRow } from "../consumption/datahub-csv.js";
+import type { ConsumptionRow } from "../consumption/datahub-csv.js";
 import type { EleringSlot } from "../elering/schemas.js";
+import { eleringSlotDurationMs } from "../elering/slots.js";
 import { AREA_TIMEZONES } from "../prices/areas.js";
 import {
-  SLOT_DURATION_MS,
   eurPerMwhToCentsPerKwh,
   formatLocalDateTime,
   roundCentsPerKwh,
@@ -15,16 +15,6 @@ import { hasSpotContract, validateContracts, type ContractInput } from "./schema
 import { vatRateAtMs } from "./vat.js";
 
 const HELSINKI_TZ = AREA_TIMEZONES.FI;
-const HOUR_MS = RESOLUTION_DURATION_MS.PT1H;
-
-/**
- * Verified live against dashboard.elering.ee on 2026-11-28:
- * Nord Pool FI switched from 60-minute to 15-minute market time units on delivery day
- * 2025-10-01 00:00 CEST = 2025-09-30T22:00:00Z (2025-10-01 01:00 Europe/Helsinki).
- * Last hourly FI slot: 2025-09-30T21:00:00Z (timestamp 1759266000, 60 min).
- * First 15-minute FI slot: 2025-09-30T22:00:00Z (timestamp 1759269600, 15 min).
- */
-export const FI_15M_SWITCH_TIMESTAMP_SECONDS = 1759269600;
 
 export interface PriceInterval {
   startMs: number;
@@ -82,12 +72,8 @@ export interface EvaluatedContract {
   result: ContractPricingResult;
 }
 
-export function eleringSlotDurationMs(timestampSeconds: number): number {
-  return timestampSeconds < FI_15M_SWITCH_TIMESTAMP_SECONDS ? HOUR_MS : SLOT_DURATION_MS;
-}
-
 /**
- * Floor a UTC timestamp (ms) to the start of the FI Elering price slot that covers it,
+ * Floor a UTC timestamp (ms) to the start of the Elering price slot that covers it,
  * using 60-minute slots before FI_15M_SWITCH_TIMESTAMP_SECONDS and 15-minute slots from it onward.
  */
 export function alignToPriceSlotStartMs(timestampMs: number): number {
