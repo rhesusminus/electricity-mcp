@@ -1,6 +1,9 @@
+import { randomUUID } from "node:crypto";
+import { rm } from "node:fs/promises";
 import { createServer as createHttpServer, type Server as HttpServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import {
   StdioClientTransport,
@@ -32,6 +35,11 @@ export interface FakeEleringServerOptions {
 
 export interface FakeEleringServer {
   baseUrl: string;
+  requestCounts: {
+    readonly total: number;
+    readonly price: number;
+    readonly currentPrice: number;
+  };
   close: () => Promise<void>;
 }
 
@@ -72,7 +80,12 @@ export async function startFakeEleringServer(
       ? readFixture(options.forceBadRequestFixture)
       : undefined;
 
+  let totalRequests = 0;
+  let priceRequests = 0;
+  let currentPriceRequests = 0;
+
   const httpServer: HttpServer = createHttpServer((req, res) => {
+    totalRequests += 1;
     const reqUrl = new URL(req.url ?? "/", "http://127.0.0.1");
     res.setHeader("Content-Type", "application/json");
 
@@ -83,12 +96,14 @@ export async function startFakeEleringServer(
     }
 
     if (/^\/api\/nps\/price\/(EE|FI|LV|LT)\/current$/.test(reqUrl.pathname)) {
+      currentPriceRequests += 1;
       res.statusCode = 200;
       res.end(currentFixture);
       return;
     }
 
     if (reqUrl.pathname === "/api/nps/price") {
+      priceRequests += 1;
       const startParam = reqUrl.searchParams.get("start");
       const endParam = reqUrl.searchParams.get("end");
       const startMs = startParam !== null ? Date.parse(startParam) : Number.NEGATIVE_INFINITY;
@@ -128,6 +143,17 @@ export async function startFakeEleringServer(
 
   return {
     baseUrl: `http://127.0.0.1:${String(port)}/api`,
+    requestCounts: {
+      get total(): number {
+        return totalRequests;
+      },
+      get price(): number {
+        return priceRequests;
+      },
+      get currentPrice(): number {
+        return currentPriceRequests;
+      },
+    },
     close: async () => {
       await new Promise<void>((resolveClose, rejectClose) => {
         httpServer.close((err) => {
@@ -144,12 +170,15 @@ export async function startFakeEleringServer(
 
 export function buildSpawnEnv(options?: {
   eleringBaseUrl?: string | undefined;
+  cacheDir?: string | undefined;
   sourceEnv?: Readonly<Record<string, string | undefined>> | undefined;
 }): Record<string, string> {
   const sourceEnv = options?.sourceEnv ?? process.env;
   // getDefaultEnvironment() never inherits proxy vars; they are added below only for live runs.
   const env: Record<string, string> = {
     ...getDefaultEnvironment(),
+    ELECTRICITY_MCP_CACHE_DIR:
+      options?.cacheDir ?? join(tmpdir(), `electricity-mcp-test-cache-${randomUUID()}`),
   };
 
   if (options?.eleringBaseUrl !== undefined) {
@@ -173,8 +202,14 @@ export interface SpawnedMcpClient {
 
 export async function spawnBuiltServer(options?: {
   eleringBaseUrl?: string | undefined;
+  cacheDir?: string | undefined;
 }): Promise<SpawnedMcpClient> {
-  const env = buildSpawnEnv({ eleringBaseUrl: options?.eleringBaseUrl });
+  const env = buildSpawnEnv({
+    eleringBaseUrl: options?.eleringBaseUrl,
+    cacheDir: options?.cacheDir,
+  });
+  const ownedCacheDir =
+    options?.cacheDir === undefined ? env["ELECTRICITY_MCP_CACHE_DIR"] : undefined;
 
   const transport = new StdioClientTransport({
     command: process.execPath,
@@ -183,12 +218,25 @@ export async function spawnBuiltServer(options?: {
     stderr: "pipe",
   });
   const client = new Client({ name: "e2e-test-client", version: "0.1.0" });
-  await client.connect(transport);
+  try {
+    await client.connect(transport);
+  } catch (error: unknown) {
+    if (ownedCacheDir !== undefined) {
+      await rm(ownedCacheDir, { recursive: true, force: true });
+    }
+    throw error;
+  }
 
   return {
     client,
     close: async () => {
-      await client.close();
+      try {
+        await client.close();
+      } finally {
+        if (ownedCacheDir !== undefined) {
+          await rm(ownedCacheDir, { recursive: true, force: true });
+        }
+      }
     },
   };
 }
