@@ -375,10 +375,10 @@ describe("createCachedEleringClient", () => {
     await cached.getPrices(midDayStart, midDayEnd);
     fake.priceCalls.length = 0;
 
-    await cached.getPrices(
-      new Date("2026-11-10T00:00:00.000Z"),
-      new Date("2026-11-14T23:59:59.999Z"),
-    );
+    const fiveDayStart = new Date("2026-11-10T00:00:00.000Z");
+    const fiveDayEnd = new Date("2026-11-14T23:59:59.999Z");
+    const fiveDayResult = await cached.getPrices(fiveDayStart, fiveDayEnd);
+    expect(fiveDayResult).toEqual(generateDeterministicPrices(fiveDayStart, fiveDayEnd));
     expect(fake.priceCalls).toEqual([
       {
         start: new Date("2026-11-10T00:00:00.000Z"),
