@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { EleringSlot } from "../elering/schemas.js";
 import { AREA_TIMEZONES, type Area } from "./areas.js";
-import { SLOT_DURATION_MS, getLocalDateTimeParts } from "./format.js";
+import { SLOT_DURATION_MS, formatYearMonth, getLocalDateTimeParts } from "./format.js";
 
 export const MAX_RANGE_DAYS = 7;
 export const MAX_RANGE_MS = MAX_RANGE_DAYS * 24 * 60 * 60 * 1000;
@@ -106,22 +106,73 @@ function getTimeZoneOffsetMs(utcDate: Date, timeZone: string): number {
   return localAsUtcMs - flooredUtcMs;
 }
 
-export function getLocalDayStart(referenceDate: Date, timeZone: string, dayOffset = 0): Date {
-  const local = getLocalDateTimeParts(referenceDate, timeZone);
-  const shiftedCalendar = new Date(Date.UTC(local.year, local.month - 1, local.day + dayOffset));
-  const utcGuessMs = Date.UTC(
-    shiftedCalendar.getUTCFullYear(),
-    shiftedCalendar.getUTCMonth(),
-    shiftedCalendar.getUTCDate(),
-    0,
-    0,
-    0,
-    0,
-  );
+export interface LocalMonthWindow {
+  month: string;
+  year: number;
+  monthNumber: number;
+  start: Date;
+  end: Date;
+  daysInMonth: number;
+}
+
+export function getLocalMidnight(year: number, month: number, day: number, timeZone: string): Date {
+  const utcGuessMs = Date.UTC(year, month - 1, day, 0, 0, 0, 0);
   const initialOffsetMs = getTimeZoneOffsetMs(new Date(utcGuessMs), timeZone);
   const candidateMs = utcGuessMs - initialOffsetMs;
   const refinedOffsetMs = getTimeZoneOffsetMs(new Date(candidateMs), timeZone);
   return new Date(utcGuessMs - refinedOffsetMs);
+}
+
+export function getLocalDayStart(referenceDate: Date, timeZone: string, dayOffset = 0): Date {
+  const local = getLocalDateTimeParts(referenceDate, timeZone);
+  const shiftedCalendar = new Date(Date.UTC(local.year, local.month - 1, local.day + dayOffset));
+  return getLocalMidnight(
+    shiftedCalendar.getUTCFullYear(),
+    shiftedCalendar.getUTCMonth() + 1,
+    shiftedCalendar.getUTCDate(),
+    timeZone,
+  );
+}
+
+export function getLocalMonthStart(year: number, month: number, timeZone: string): Date {
+  return getLocalMidnight(year, month, 1, timeZone);
+}
+
+export function getDaysInMonth(year: number, month: number): number {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+/**
+ * List local calendar months intersecting the half-open interval `[start, end)`.
+ */
+export function listLocalMonths(start: Date, end: Date, timeZone: string): LocalMonthWindow[] {
+  if (start.getTime() >= end.getTime()) {
+    return [];
+  }
+  const startParts = getLocalDateTimeParts(start, timeZone);
+  let year = startParts.year;
+  let monthNumber = startParts.month;
+  let monthStart = getLocalMonthStart(year, monthNumber, timeZone);
+  const windows: LocalMonthWindow[] = [];
+
+  while (monthStart.getTime() < end.getTime()) {
+    const nextYear = monthNumber === 12 ? year + 1 : year;
+    const nextMonth = monthNumber === 12 ? 1 : monthNumber + 1;
+    const monthEnd = getLocalMonthStart(nextYear, nextMonth, timeZone);
+    windows.push({
+      month: formatYearMonth(year, monthNumber),
+      year,
+      monthNumber,
+      start: monthStart,
+      end: monthEnd,
+      daysInMonth: getDaysInMonth(year, monthNumber),
+    });
+    year = nextYear;
+    monthNumber = nextMonth;
+    monthStart = monthEnd;
+  }
+
+  return windows;
 }
 
 /**

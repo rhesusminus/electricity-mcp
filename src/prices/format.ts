@@ -33,6 +33,30 @@ function normalizeZero(value: number): number {
   return Object.is(value, -0) ? 0 : value;
 }
 
+export function roundTo(value: number, decimals: number): number {
+  if (!Number.isFinite(value) || value === 0) {
+    return 0;
+  }
+  const factor = 10 ** decimals;
+  const sign = value < 0 ? -1 : 1;
+  // Normalize binary float representation dust (e.g. 1.255 * 100 === 125.49999999999999)
+  // before half-away-from-zero rounding.
+  const absScaled = Number((Math.abs(value) * factor).toPrecision(12));
+  return normalizeZero((sign * Math.round(absScaled)) / factor);
+}
+
+export function roundEur(value: number): number {
+  return roundTo(value, 2);
+}
+
+export function roundCentsPerKwh(value: number): number {
+  return roundTo(value, 3);
+}
+
+export function roundKwh(value: number): number {
+  return roundTo(value, 6);
+}
+
 // Nord Pool day-ahead prices are quoted to 0.01 EUR/MWh (Elering pads them to 4 decimals), so integer hundredths are exact.
 export function toHundredths(eurPerMwh: number): number {
   return normalizeZero(Math.round(eurPerMwh * 100));
@@ -102,6 +126,15 @@ export function formatLocalDateTime(date: Date, timeZone: string): string {
 export function formatLocalTime(date: Date, timeZone: string): string {
   const parts = getLocalDateTimeParts(date, timeZone);
   return `${pad2(parts.hour)}:${pad2(parts.minute)}`;
+}
+
+export function formatYearMonth(year: number, month: number): string {
+  return `${pad4(year)}-${pad2(month)}`;
+}
+
+export function formatLocalYearMonth(date: Date, timeZone: string): string {
+  const parts = getLocalDateTimeParts(date, timeZone);
+  return formatYearMonth(parts.year, parts.month);
 }
 
 export function formatPriceSlot(slot: EleringSlot, area: Area): FormattedPriceSlot {

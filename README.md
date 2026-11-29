@@ -1,32 +1,62 @@
 # electricity-mcp
 
-An MCP (Model Context Protocol) server over stdio that exposes Nord Pool day-ahead electricity prices for the Baltic and Finnish bidding zones (`EE`, `FI`, `LV`, `LT`).
+An MCP (Model Context Protocol) server over stdio that exposes Nord Pool day-ahead electricity prices for the Baltic and Finnish bidding zones (`EE`, `FI`, `LV`, `LT`) and historical Finnish electricity contract backtesting against metered consumption CSVs.
 
 Ask an AI assistant questions like:
 
 - "What does electricity cost right now in Estonia?"
 - "Show me tomorrow's prices in Finland."
 - "When is the cheapest 3-hour window tonight to charge the car?"
+- "Which months do my Fingrid OmaDatahub CSV exports cover, and what is missing?"
+- "Compare my current Finnish spot contract against this fixed-price offer over the last 12 months."
 
 ## Tools
 
-All tools accept `area` (`EE` | `FI` | `LV` | `LT`, defaulting to `EE`) and return both a human-readable text summary and `structuredContent` matching a declared `outputSchema`.
+All tools return both a human-readable text summary and `structuredContent` matching a declared `outputSchema`.
+
+### Spot price tools (`EE`, `FI`, `LV`, `LT`)
+
+These three tools accept `area` (`EE` | `FI` | `LV` | `LT`, defaulting to `EE`) and report raw Nord Pool exchange prices only:
 
 - **`get_current_price`** - Returns the current 15-minute price slot (`start`, `startLocal`, `slotEnd`, `slotEndLocal`, `eurPerMwh`, `centsPerKwh`).
 - **`get_prices`** - Returns 15-minute price slots and summary statistics (`min`, `max`, `average`, `count`, `expectedCount`, `complete`) for an ISO-8601 time range up to 7 days. Defaults to the start of today through the end of tomorrow in the area's local timezone (`Europe/Tallinn` for `EE`/`LV`/`LT`, `Europe/Helsinki` for `FI`). Reports missing slots when tomorrow's prices are not published yet.
 - **`find_cheapest_window`** - Finds the cheapest contiguous window of `durationMinutes` (15 to 1440, multiple of 15) within a time range (defaults to now through the last published slot). Never spans gaps in data; returns `found: false` with an explanation if not enough published data fits.
 
-## Data source and attribution
+### Finnish consumption and contract backtest tools (`FI` only)
 
-Price data is fetched from the public [Elering dashboard API](https://dashboard.elering.ee/) (`https://dashboard.elering.ee/api`), which publishes Nord Pool day-ahead market prices at 15-minute resolution. No API key is required.
+These two tools operate on metered consumption exported from Fingrid's **OmaDatahub** customer portal (`https://oma.datahub.fi/`). They perform **historical backtests only** (what each contract would have cost over a past period, not a forecast).
 
-Day-ahead prices for the next calendar day are normally published around 13:00 CET.
+- **`summarize_consumption`** - Reads 1 to 50 absolute `.csv` paths (max 50 MB each) from the same metering point, merges and deduplicates `PT15M` and/or `PT1H` rows, and reports:
+  - coverage start/end in ISO UTC and `Europe/Helsinki` local time
+  - resolutions seen and total kWh
+  - per-month kWh and completeness across Helsinki calendar months (so you can see what months are incomplete or still missing)
+  - merged missing-interval gaps inside coverage (up to 20 listed, plus total count)
+  - counts of non-`OK` quality rows by code
+  - Makes no HTTP calls and never outputs the metering point ID.
+- **`compare_contracts`** - Backtests 1 to 10 Finnish electricity contracts (`spot` with margin + monthly fee, or `fixed` with c/kWh + monthly fee) against the consumption CSVs over the full coverage or an explicit sub-range (up to 731 days, e.g. a single past bill period to verify accuracy).
+  - Ranks contracts cheapest first with total EUR, energy EUR, prorated monthly fees EUR, effective c/kWh, monthly breakdown, and (when one contract sets `isCurrent: true`) differences vs current plus yearly-equivalent difference.
+  - Fetches FI spot prices from Elering only when at least one `spot` contract is included, one Helsinki calendar month per call in order with no cache. Handles both pre-switch hourly FI prices and post-switch 15-minute FI prices via time-weighted overlap averaging.
+  - Missing spot prices fail the call rather than estimating; gaps in consumption inside the range emit a warning and are priced as zero use.
 
-## Units and exclusions
+## Data sources and attribution
 
-- Prices are reported in both **EUR/MWh** (raw exchange unit) and **c/kWh** (`EUR/MWh / 10`, rounded to 3 decimal places).
-- Prices can be negative.
-- **Excluded:** All prices are raw Nord Pool exchange prices only. They exclude VAT, network/transmission fees, renewable energy charges, and retailer margins.
+- **Spot prices:** Fetched from the public [Elering dashboard API](https://dashboard.elering.ee/) (`https://dashboard.elering.ee/api`), which publishes Nord Pool day-ahead market prices. No API key is required. Day-ahead prices for the next calendar day are normally published around 13:00 CET.
+- **Metered consumption (Finland):** Semicolon-delimited CSV exports from Fingrid's [OmaDatahub](https://oma.datahub.fi/) portal (`Mittauspisteen tunnus;Tuotteen tyyppi;Resoluutio;Yksikkötyyppi;Lukeman tyyppi;Alkuaika;Määrä;Laatu`). Both decimal commas and decimal points, UTF-8 BOM, CRLF/LF line endings, and mixed `PT15M`/`PT1H` resolutions are accepted.
+
+## Units, VAT, and exclusions
+
+- **Raw spot tools (`get_current_price`, `get_prices`, `find_cheapest_window`):** Prices are reported in both **EUR/MWh** and **c/kWh** (`EUR/MWh / 10`, rounded to 3 decimal places) and can be negative. They are raw Nord Pool exchange prices only and **exclude VAT, network/transmission fees, renewable energy charges, and retailer margins**.
+- **Contract backtest (`compare_contracts`):**
+  - **Backtest only:** Evaluates past metered usage against past Nord Pool FI prices. It does not forecast future bills or prices.
+  - **Supported contract types:** Spot + margin and flat fixed price only. Day/night, seasonal, and hybrid contracts are out of scope.
+  - **VAT assumptions (Finland, vero.fi):** All contract inputs (`marginCentsPerKwh`, `priceCentsPerKwh`, `monthlyFeeEur`) are quoted **including VAT**, matching Finnish consumer offers, and are treated as constant across the backtest period. Raw Nord Pool FI spot prices have historical Finnish electricity VAT applied by delivery date in `Europe/Helsinki`:
+    - until `2022-11-30`: 24%
+    - `2022-12-01` to `2023-04-30`: 10% (temporary cut)
+    - `2023-05-01` to `2024-08-31`: 24%
+    - from `2024-09-01`: 25.5%
+    - Negative spot prices receive the same VAT multiplier (VAT is netted at invoice level, increasing the credit).
+  - **Excluded:** Distribution network fees and electricity tax are excluded because they are identical regardless of electricity retailer and do not change the contract ranking.
+  - **Privacy:** Metering point IDs are validated for consistency across files and are never returned in tool output or error messages.
 
 ## Requirements
 
