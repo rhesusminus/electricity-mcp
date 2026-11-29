@@ -67,7 +67,7 @@ async function validateFilePath(filePath: string): Promise<void> {
   }
   if (fileStats.size > MAX_CONSUMPTION_FILE_BYTES) {
     throw new ConsumptionError(
-      `Consumption file "${filePath}" exceeds the 50 MB size limit (${String(fileStats.size)} bytes).`,
+      `Consumption file "${filePath}" exceeds the ${String(MAX_CONSUMPTION_FILE_BYTES / (1024 * 1024))} MB size limit (${String(fileStats.size)} bytes).`,
     );
   }
 }

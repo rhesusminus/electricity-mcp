@@ -67,6 +67,10 @@ const contractComparisonOutputSchema = z.object({
   monthlyFeesEur: z.number(),
   effectiveCentsPerKwh: z.number().nullable(),
   differenceVsCurrentEur: z.number().optional(),
+  yearlyDifferenceVsCurrentEur: z
+    .number()
+    .optional()
+    .describe("differenceVsCurrentEur scaled to 365 days, in EUR."),
   months: z.array(contractMonthOutputSchema),
 });
 
@@ -112,19 +116,33 @@ function assertRangeWithinCoverage(
   }
 }
 
+interface RequestedRange {
+  start: Date | undefined;
+  end: Date | undefined;
+}
+
+/** Parse start/end and, when both are given, validate the range before any file I/O. */
+function parseRequestedRange(args: CompareArgs): RequestedRange {
+  const start = args.start !== undefined ? parseIsoDateTime(args.start, "start") : undefined;
+  const end = args.end !== undefined ? parseIsoDateTime(args.end, "end") : undefined;
+  if (start !== undefined && end !== undefined) {
+    validateTimeRange(start, end, MAX_COMPARE_RANGE_MS);
+  }
+  return { start, end };
+}
+
 function resolveCompareRange(
-  args: CompareArgs,
+  requested: RequestedRange,
   coverageStartMs: number,
   coverageEndMs: number,
 ): TimeRange {
   const coverageStart = new Date(coverageStartMs);
   const coverageEnd = new Date(coverageEndMs);
-  const startDate =
-    args.start !== undefined ? parseIsoDateTime(args.start, "start") : coverageStart;
-  const endDate = args.end !== undefined ? parseIsoDateTime(args.end, "end") : coverageEnd;
+  const startDate = requested.start ?? coverageStart;
+  const endDate = requested.end ?? coverageEnd;
 
   if (
-    (args.start === undefined || args.end === undefined) &&
+    (requested.start === undefined || requested.end === undefined) &&
     endDate.getTime() - startDate.getTime() > MAX_COMPARE_RANGE_MS
   ) {
     throw new RangeValidationError(
@@ -152,7 +170,7 @@ function selectRowsInRange(
     }
     if (row.startMs < rangeStartMs || row.endMs > rangeEndMs) {
       throw new ConsumptionError(
-        `Requested range boundary splits a consumption interval starting at ${new Date(row.startMs).toISOString()}.`,
+        `Requested range boundary splits a consumption interval starting at ${new Date(row.startMs).toISOString()}. start and end must fall on interval boundaries, and end is exclusive: to include a whole day, end at 00:00 local time on the next day.`,
       );
     }
     selected.push(row);
@@ -212,7 +230,7 @@ function formatSignedEur(value: number): string {
   return `${sign}${value.toFixed(2)} EUR`;
 }
 
-function formatComparisonText(output: CompareContractsOutput, pricing: PricingResult): string {
+function formatComparisonText(output: CompareContractsOutput): string {
   const lines: string[] = [
     `Contract backtest (Finland, ${output.timeZone}) for ${output.period.startLocal} to ${output.period.endLocal} (${String(output.period.days)} days, ${output.totalKwh.toFixed(3)} kWh):`,
   ];
@@ -232,7 +250,7 @@ function formatComparisonText(output: CompareContractsOutput, pricing: PricingRe
         : "n/a";
     let diffText = "";
     if (contract.differenceVsCurrentEur !== undefined) {
-      const yearlyDiff = pricing.yearlyDifferenceVsCurrentEur[contract.name];
+      const yearlyDiff = contract.yearlyDifferenceVsCurrentEur;
       const yearlyNote =
         yearlyDiff !== undefined ? ` (${formatSignedEur(yearlyDiff)}/yr equiv.)` : "";
       diffText = ` | vs current: ${formatSignedEur(contract.differenceVsCurrentEur)}${yearlyNote}`;
@@ -279,15 +297,10 @@ async function handleCompareContracts(
 ): Promise<CallToolResult> {
   // Check cheaply validated arguments before file I/O or HTTP calls.
   validateContracts(args.contracts);
-  if (args.start !== undefined) {
-    parseIsoDateTime(args.start, "start");
-  }
-  if (args.end !== undefined) {
-    parseIsoDateTime(args.end, "end");
-  }
+  const requested = parseRequestedRange(args);
 
   const loaded = await loadConsumptionFiles(args.files);
-  const range = resolveCompareRange(args, loaded.coverageStartMs, loaded.coverageEndMs);
+  const range = resolveCompareRange(requested, loaded.coverageStartMs, loaded.coverageEndMs);
 
   const rangeStartMs = range.start.getTime();
   const rangeEndMs = range.end.getTime();
@@ -308,7 +321,7 @@ async function handleCompareContracts(
 
   const structuredContent = buildStructuredOutput(range, pricing, warnings);
   return {
-    content: [{ type: "text", text: formatComparisonText(structuredContent, pricing) }],
+    content: [{ type: "text", text: formatComparisonText(structuredContent) }],
     structuredContent,
   };
 }

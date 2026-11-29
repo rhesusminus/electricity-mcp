@@ -9,12 +9,7 @@ import {
   roundEur,
   roundKwh,
 } from "../prices/format.js";
-import {
-  RangeValidationError,
-  getLocalMidnight,
-  listLocalMonths,
-  type LocalMonthWindow,
-} from "../prices/range.js";
+import { getLocalMidnight, listLocalMonths, type LocalMonthWindow } from "../prices/range.js";
 import { BacktestInputError } from "./errors.js";
 import { hasSpotContract, validateContracts, type ContractInput } from "./schemas.js";
 import { vatRateAtMs } from "./vat.js";
@@ -54,6 +49,8 @@ export interface ContractPricingResult {
   monthlyFeesEur: number;
   effectiveCentsPerKwh: number | null;
   differenceVsCurrentEur?: number | undefined;
+  /** differenceVsCurrentEur scaled to 365 days, in EUR. */
+  yearlyDifferenceVsCurrentEur?: number | undefined;
   months: ContractMonthResult[];
 }
 
@@ -62,8 +59,6 @@ export interface PricingResult {
   periodDays: number;
   consumptionWeightedSpotCentsPerKwh: number | null;
   contracts: ContractPricingResult[];
-  /** Rounded yearly-equivalent total difference vs current contract in EUR (scaled to 365 days), keyed by contract name. */
-  yearlyDifferenceVsCurrentEur: Readonly<Record<string, number>>;
 }
 
 export interface PriceContractsOptions {
@@ -241,6 +236,20 @@ function applyIntervalToContracts(
   }
 }
 
+function assertIntervalsInRange(
+  intervals: readonly ConsumptionRow[],
+  rangeStartMs: number,
+  rangeEndMs: number,
+): void {
+  for (const interval of intervals) {
+    if (interval.startMs < rangeStartMs || interval.endMs > rangeEndMs) {
+      throw new Error(
+        `Consumption interval at ${new Date(interval.startMs).toISOString()} falls outside the requested range; callers must select intervals inside it.`,
+      );
+    }
+  }
+}
+
 function accumulateEnergyCosts(
   intervals: readonly ConsumptionRow[],
   contracts: readonly ContractInput[],
@@ -261,8 +270,9 @@ function accumulateEnergyCosts(
     }
     const bucket = accumulators[monthIndex];
     if (bucket === undefined) {
-      throw new RangeValidationError(
-        `Consumption interval at ${new Date(interval.startMs).toISOString()} falls outside the requested range.`,
+      // Unreachable after assertIntervalsInRange; narrows the type.
+      throw new Error(
+        `No month bucket for interval at ${new Date(interval.startMs).toISOString()}.`,
       );
     }
 
@@ -327,31 +337,25 @@ function evaluateContract(
 export function rankWithDifferences(
   evaluated: readonly EvaluatedContract[],
   periodDays: number,
-): {
-  ranked: ContractPricingResult[];
-  yearlyDifferenceVsCurrentEur: Record<string, number>;
-} {
+): ContractPricingResult[] {
   const currentEntry = evaluated.find((entry) => entry.result.isCurrent);
-  const yearlyDifferenceVsCurrentEur: Record<string, number> = {};
   const sorted = [...evaluated].sort(
     (a, b) => a.unroundedTotalEur - b.unroundedTotalEur || a.inputIndex - b.inputIndex,
   );
 
-  const ranked = sorted.map((entry): ContractPricingResult => {
+  return sorted.map((entry): ContractPricingResult => {
     if (currentEntry === undefined) {
       return entry.result;
     }
     const diffEur = entry.unroundedTotalEur - currentEntry.unroundedTotalEur;
-    if (periodDays > 0) {
-      yearlyDifferenceVsCurrentEur[entry.result.name] = roundEur((diffEur * 365) / periodDays);
-    }
     return {
       ...entry.result,
       differenceVsCurrentEur: roundEur(diffEur),
+      ...(periodDays > 0
+        ? { yearlyDifferenceVsCurrentEur: roundEur((diffEur * 365) / periodDays) }
+        : {}),
     };
   });
-
-  return { ranked, yearlyDifferenceVsCurrentEur };
 }
 
 export function priceContracts(options: PriceContractsOptions): PricingResult {
@@ -368,6 +372,11 @@ export function priceContracts(options: PriceContractsOptions): PricingResult {
     options.contracts.length,
   );
   const periodDays = accumulators.reduce((sum, acc) => sum + acc.daysCovered, 0);
+  assertIntervalsInRange(
+    options.intervals,
+    options.rangeStart.getTime(),
+    options.rangeEnd.getTime(),
+  );
 
   const { totalKwh, totalSpotInclVatCents } = accumulateEnergyCosts(
     options.intervals,
@@ -379,7 +388,7 @@ export function priceContracts(options: PriceContractsOptions): PricingResult {
   const evaluated = options.contracts.map((contract, index) =>
     evaluateContract(contract, index, accumulators, totalKwh),
   );
-  const { ranked, yearlyDifferenceVsCurrentEur } = rankWithDifferences(evaluated, periodDays);
+  const ranked = rankWithDifferences(evaluated, periodDays);
 
   const consumptionWeightedSpotCentsPerKwh =
     needsSpot && totalKwh > 0 ? roundCentsPerKwh(totalSpotInclVatCents / totalKwh) : null;
@@ -389,6 +398,5 @@ export function priceContracts(options: PriceContractsOptions): PricingResult {
     periodDays,
     consumptionWeightedSpotCentsPerKwh,
     contracts: ranked,
-    yearlyDifferenceVsCurrentEur,
   };
 }

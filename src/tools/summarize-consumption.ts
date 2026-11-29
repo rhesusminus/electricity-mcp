@@ -11,7 +11,7 @@ import {
 } from "../consumption/load.js";
 import { AREA_TIMEZONES } from "../prices/areas.js";
 import { formatLocalDateTime, roundKwh } from "../prices/format.js";
-import { listLocalMonths } from "../prices/range.js";
+import { listLocalMonths, type LocalMonthWindow } from "../prices/range.js";
 import { toToolErrorResult } from "./errors.js";
 
 export const MAX_REPORTED_GAPS = 20;
@@ -77,16 +77,48 @@ export const summarizeConsumptionOutputSchema = z.object({
 
 export type SummarizeConsumptionOutput = z.infer<typeof summarizeConsumptionOutputSchema>;
 
+type MonthSummary = SummarizeConsumptionOutput["months"][number];
+
+interface Coverage {
+  start: Date;
+  end: Date;
+  timeZone: string;
+}
+
+function summarizeMonth(
+  window: LocalMonthWindow,
+  monthRows: readonly ConsumptionRow[],
+  coverage: Coverage,
+): MonthSummary {
+  const monthStartMs = window.start.getTime();
+  const monthEndMs = window.end.getTime();
+  const coverageStartMs = coverage.start.getTime();
+  const coverageEndMs = coverage.end.getTime();
+  const startsLate = coverageStartMs > monthStartMs;
+  const endsEarly = coverageEndMs < monthEndMs;
+  const monthGaps = findConsumptionGaps(
+    monthRows,
+    Math.max(monthStartMs, coverageStartMs),
+    Math.min(monthEndMs, coverageEndMs),
+  );
+  const kwhSum = monthRows.reduce((sum, row) => sum + row.kwh, 0);
+
+  return {
+    month: window.month,
+    kWh: roundKwh(kwhSum),
+    complete: !startsLate && !endsEarly && monthGaps.length === 0,
+    gapCount: monthGaps.length,
+    ...(startsLate ? { coveredFrom: formatLocalDateTime(coverage.start, coverage.timeZone) } : {}),
+    ...(endsEarly ? { coveredTo: formatLocalDateTime(coverage.end, coverage.timeZone) } : {}),
+  };
+}
+
 function buildMonthlySummaries(
   rows: readonly ConsumptionRow[],
-  coverageStart: Date,
-  coverageEnd: Date,
-  timeZone: string,
-): SummarizeConsumptionOutput["months"] {
-  const coverageStartMs = coverageStart.getTime();
-  const coverageEndMs = coverageEnd.getTime();
-  const monthWindows = listLocalMonths(coverageStart, coverageEnd, timeZone);
-  const summaries: SummarizeConsumptionOutput["months"] = [];
+  coverage: Coverage,
+): MonthSummary[] {
+  const monthWindows = listLocalMonths(coverage.start, coverage.end, coverage.timeZone);
+  const summaries: MonthSummary[] = [];
   let rowIndex = 0;
 
   for (const window of monthWindows) {
@@ -95,34 +127,11 @@ function buildMonthlySummaries(
     while (rowIndex < rows.length && (rows[rowIndex]?.endMs ?? 0) <= monthStartMs) {
       rowIndex += 1;
     }
-
-    const monthRows: ConsumptionRow[] = [];
-    let kwhSum = 0;
     let scan = rowIndex;
-    while (scan < rows.length) {
-      const row = rows[scan];
-      if (row === undefined || row.startMs >= monthEndMs) {
-        break;
-      }
-      monthRows.push(row);
-      kwhSum += row.kwh;
+    while (scan < rows.length && (rows[scan]?.startMs ?? monthEndMs) < monthEndMs) {
       scan += 1;
     }
-
-    const coveredStartMs = Math.max(monthStartMs, coverageStartMs);
-    const coveredEndMs = Math.min(monthEndMs, coverageEndMs);
-    const startsLate = coverageStartMs > monthStartMs;
-    const endsEarly = coverageEndMs < monthEndMs;
-    const monthGaps = findConsumptionGaps(monthRows, coveredStartMs, coveredEndMs);
-
-    summaries.push({
-      month: window.month,
-      kWh: roundKwh(kwhSum),
-      complete: !startsLate && !endsEarly && monthGaps.length === 0,
-      gapCount: monthGaps.length,
-      ...(startsLate ? { coveredFrom: formatLocalDateTime(coverageStart, timeZone) } : {}),
-      ...(endsEarly ? { coveredTo: formatLocalDateTime(coverageEnd, timeZone) } : {}),
-    });
+    summaries.push(summarizeMonth(window, rows.slice(rowIndex, scan), coverage));
     rowIndex = scan;
   }
 
@@ -148,7 +157,11 @@ function buildStructuredOutput(loaded: LoadedConsumption): SummarizeConsumptionO
   const timeZone = AREA_TIMEZONES.FI;
   const coverageStart = new Date(loaded.coverageStartMs);
   const coverageEnd = new Date(loaded.coverageEndMs);
-  const months = buildMonthlySummaries(loaded.rows, coverageStart, coverageEnd, timeZone);
+  const months = buildMonthlySummaries(loaded.rows, {
+    start: coverageStart,
+    end: coverageEnd,
+    timeZone,
+  });
   const reportedGaps = loaded.gaps
     .slice(0, MAX_REPORTED_GAPS)
     .map((gap) => formatGapRange(gap, timeZone));
@@ -210,7 +223,7 @@ function formatGapsAndQualityLines(output: SummarizeConsumptionOutput): string[]
   return lines;
 }
 
-function formatMonthIncompleteReasons(month: SummarizeConsumptionOutput["months"][number]): string {
+function formatMonthIncompleteReasons(month: MonthSummary): string {
   const reasons: string[] = [];
   if (month.gapCount > 0) {
     reasons.push(`${String(month.gapCount)} gap(s)`);

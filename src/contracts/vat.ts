@@ -40,15 +40,15 @@ export const FI_VAT_PERIODS: readonly VatPeriod[] = [
 ];
 
 export function vatRateAtMs(timestampMs: number): number {
-  let rate = 0.24;
-  for (const period of FI_VAT_PERIODS) {
-    if (timestampMs >= period.startMs) {
-      rate = period.rate;
-    } else {
-      break;
-    }
+  if (!Number.isFinite(timestampMs)) {
+    throw new Error(`VAT lookup needs a finite timestamp, got ${String(timestampMs)}.`);
   }
-  return rate;
+  // The first period starts at -Infinity, so every finite timestamp has a match.
+  const period = FI_VAT_PERIODS.findLast((candidate) => timestampMs >= candidate.startMs);
+  if (period === undefined) {
+    throw new Error("FI_VAT_PERIODS must start with a period from -Infinity.");
+  }
+  return period.rate;
 }
 
 export function vatRateAt(date: Date): number {

@@ -31,7 +31,8 @@ export interface ParsedDatahubCsv {
 }
 
 function isResolution(value: string): value is Resolution {
-  return value === "PT15M" || value === "PT1H";
+  // Widen the readonly tuple so includes() accepts an arbitrary string.
+  return (RESOLUTIONS as readonly string[]).includes(value);
 }
 
 function stripBom(text: string): string {
@@ -100,7 +101,7 @@ function parseDataRow(
   const resolutionRaw = (fields[2] ?? "").trim();
   if (!isResolution(resolutionRaw)) {
     throw new ConsumptionError(
-      `Unsupported resolution "${resolutionRaw}" on line ${String(lineNumber)}: expected PT15M or PT1H.`,
+      `Unsupported resolution "${resolutionRaw}" on line ${String(lineNumber)}: expected ${RESOLUTIONS.join(" or ")}.`,
     );
   }
 

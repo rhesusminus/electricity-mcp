@@ -181,6 +181,33 @@ describe("compare_contracts tool", () => {
     }
   });
 
+  it("rejects a reversed explicit range before touching files or Elering", async () => {
+    const getPrices = vi.fn();
+    const { client, close } = await connectInMemory({
+      getCurrentPrice: vi.fn(),
+      getPrices,
+    });
+    try {
+      const result = await client.callTool({
+        name: "compare_contracts",
+        arguments: {
+          files: ["/nonexistent/should-not-be-read.csv"],
+          contracts: [{ type: "fixed", name: "A", priceCentsPerKwh: 8, monthlyFeeEur: 3 }],
+          start: "2025-10-01T00:00:00+03:00",
+          end: "2025-09-01T00:00:00+03:00",
+        },
+      });
+
+      expect(result.isError).toBe(true);
+      const text = extractFirstText(result.content);
+      expect(text).toContain("must be earlier than end");
+      expect(text).not.toContain("should-not-be-read");
+      expect(getPrices).not.toHaveBeenCalled();
+    } finally {
+      await close();
+    }
+  });
+
   it("rejects an explicit range outside consumption coverage and reports available coverage", async () => {
     const getPrices = vi.fn();
     const { client, close } = await connectInMemory({

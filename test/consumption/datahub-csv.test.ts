@@ -66,7 +66,9 @@ describe("parseDatahubCsv", () => {
 
   it("rejects invalid resolution, unit, quantity, timestamp, and mismatched metering point without leaking ID", () => {
     const badResolution = `${DATAHUB_CSV_HEADER}\n${FAKE_MPID};8716867000030;PT30M;kWh;BN01;2025-10-01T00:00:00Z;0,1;OK\n`;
-    expect(() => parseDatahubCsv(badResolution)).toThrow("Unsupported resolution");
+    expect(() => parseDatahubCsv(badResolution)).toThrow(
+      'Unsupported resolution "PT30M" on line 2: expected PT15M or PT1H.',
+    );
 
     const badUnit = `${DATAHUB_CSV_HEADER}\n${FAKE_MPID};8716867000030;PT15M;MWh;BN01;2025-10-01T00:00:00Z;0,1;OK\n`;
     expect(() => parseDatahubCsv(badUnit)).toThrow("Unsupported unit");

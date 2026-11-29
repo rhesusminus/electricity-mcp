@@ -16,4 +16,8 @@ describe("Finnish electricity VAT table (Europe/Helsinki delivery date)", () => 
     expect(vatRateAt(new Date("2024-08-31T20:59:59Z"))).toBe(0.24); // 2024-08-31 23:59:59+03:00
     expect(vatRateAt(new Date("2024-08-31T21:00:00Z"))).toBe(0.255); // 2024-09-01 00:00:00+03:00
   });
+
+  it("rejects a non-finite timestamp instead of guessing a rate", () => {
+    expect(() => vatRateAt(new Date(Number.NaN))).toThrow("finite timestamp");
+  });
 });

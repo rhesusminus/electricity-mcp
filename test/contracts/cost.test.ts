@@ -33,6 +33,19 @@ function makeSlot(isoStart: string, eurPerMwh: number): EleringSlot {
 }
 
 describe("priceContracts", () => {
+  it("rejects intervals outside the requested range on either side", () => {
+    const contracts = [
+      { type: "fixed" as const, name: "F", priceCentsPerKwh: 8, monthlyFeeEur: 0 },
+    ];
+    const rangeStart = new Date("2025-09-15T00:00:00Z");
+    const rangeEnd = new Date("2025-09-16T00:00:00Z");
+    for (const iso of ["2025-09-14T23:45:00Z", "2025-09-16T00:00:00Z"]) {
+      expect(() =>
+        priceContracts({ intervals: [makeRow(iso, "PT15M", 1)], rangeStart, rangeEnd, contracts }),
+      ).toThrow("falls outside the requested range");
+    }
+  });
+
   it("prices 15-minute consumption against hourly Elering prices before the 2025-10-01 switch", () => {
     // 2025-09-15T10:00Z is before FI_15M_SWITCH_TIMESTAMP_SECONDS (hourly price slot)
     const start = new Date("2025-09-15T10:00:00Z");
@@ -258,6 +271,7 @@ describe("priceContracts", () => {
         monthlyFeesEur: 0.2,
         effectiveCentsPerKwh: 8.917,
         differenceVsCurrentEur: 0,
+        yearlyDifferenceVsCurrentEur: 0,
         months: [
           {
             month: "2025-09",
@@ -277,6 +291,8 @@ describe("priceContracts", () => {
         monthlyFeesEur: 0.15,
         effectiveCentsPerKwh: 12.058,
         differenceVsCurrentEur: 1.51,
+        // 1.5076 EUR over 1 day * 365 = 550.274 -> 550.27
+        yearlyDifferenceVsCurrentEur: 550.27,
         months: [
           {
             month: "2025-09",
@@ -362,28 +378,23 @@ describe("rankWithDifferences", () => {
       makeEvaluated(3, "Tie B", 100.0),
     ];
 
-    const { ranked, yearlyDifferenceVsCurrentEur } = rankWithDifferences(entries, 182.5);
+    const ranked = rankWithDifferences(entries, 182.5);
 
     expect(ranked.map((c) => c.name)).toEqual(["Cheapest", "Tie A", "Tie B", "Expensive"]);
     expect(ranked.map((c) => c.differenceVsCurrentEur)).toEqual([-70, -50, -50, 0]);
-    expect(yearlyDifferenceVsCurrentEur).toEqual({
-      Cheapest: -140,
-      "Tie A": -100,
-      "Tie B": -100,
-      Expensive: 0,
-    });
+    expect(ranked.map((c) => c.yearlyDifferenceVsCurrentEur)).toEqual([-140, -100, -100, 0]);
   });
 
-  it("omits differenceVsCurrentEur when no contract is marked current", () => {
+  it("omits both differences when no contract is marked current", () => {
     const entries: EvaluatedContract[] = [
       makeEvaluated(0, "Second", 120.0),
       makeEvaluated(1, "First", 90.0),
     ];
 
-    const { ranked, yearlyDifferenceVsCurrentEur } = rankWithDifferences(entries, 30);
+    const ranked = rankWithDifferences(entries, 30);
 
     expect(ranked.map((c) => c.name)).toEqual(["First", "Second"]);
     expect(ranked.every((c) => c.differenceVsCurrentEur === undefined)).toBe(true);
-    expect(yearlyDifferenceVsCurrentEur).toEqual({});
+    expect(ranked.every((c) => c.yearlyDifferenceVsCurrentEur === undefined)).toBe(true);
   });
 });
