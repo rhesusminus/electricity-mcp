@@ -11,8 +11,8 @@ const HOUR_MS = 60 * 60 * 1000;
  * First 15-minute slot (all four areas): 2025-09-30T22:00:00Z (timestamp 1759269600, 15 min).
  * Switch day 2025-09-30 UTC has 30 slots per area (22 hourly + 8 quarter-hour).
  */
-export const FI_15M_SWITCH_TIMESTAMP_SECONDS = 1759269600;
+export const ELERING_15M_SWITCH_TIMESTAMP_SECONDS = 1759269600;
 
 export function eleringSlotDurationMs(timestampSeconds: number): number {
-  return timestampSeconds < FI_15M_SWITCH_TIMESTAMP_SECONDS ? HOUR_MS : SLOT_DURATION_MS;
+  return timestampSeconds < ELERING_15M_SWITCH_TIMESTAMP_SECONDS ? HOUR_MS : SLOT_DURATION_MS;
 }

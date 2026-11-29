@@ -74,7 +74,7 @@ export interface EvaluatedContract {
 
 /**
  * Floor a UTC timestamp (ms) to the start of the Elering price slot that covers it,
- * using 60-minute slots before FI_15M_SWITCH_TIMESTAMP_SECONDS and 15-minute slots from it onward.
+ * using 60-minute slots before ELERING_15M_SWITCH_TIMESTAMP_SECONDS and 15-minute slots from it onward.
  */
 export function alignToPriceSlotStartMs(timestampMs: number): number {
   const slotMs = eleringSlotDurationMs(Math.floor(timestampMs / 1000));
