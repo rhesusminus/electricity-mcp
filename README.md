@@ -35,13 +35,25 @@ These two tools operate on metered consumption exported from Fingrid's **OmaData
   - Makes no HTTP calls and never outputs the metering point ID.
 - **`compare_contracts`** - Backtests 1 to 10 Finnish electricity contracts (`spot` with margin + monthly fee, or `fixed` with c/kWh + monthly fee) against the consumption CSVs over the full coverage or an explicit sub-range (up to 731 days, e.g. a single past bill period to verify accuracy).
   - Ranks contracts cheapest first with total EUR, energy EUR, prorated monthly fees EUR, effective c/kWh, monthly breakdown, and (when one contract sets `isCurrent: true`) differences vs current plus yearly-equivalent difference.
-  - Fetches FI spot prices from Elering only when at least one `spot` contract is included, one Helsinki calendar month per call in order with no cache. Handles both pre-switch hourly FI prices and post-switch 15-minute FI prices via time-weighted overlap averaging.
+  - Fetches FI spot prices from Elering only when at least one `spot` contract is included, one Helsinki calendar month per call in order (finished UTC days are served from the local [price cache](#price-cache) after the first fetch). Handles both pre-switch hourly FI prices and post-switch 15-minute FI prices via time-weighted overlap averaging.
   - Missing spot prices fail the call rather than estimating; gaps in consumption inside the range emit a warning and are priced as zero use.
 
 ## Data sources and attribution
 
 - **Spot prices:** Fetched from the public [Elering dashboard API](https://dashboard.elering.ee/) (`https://dashboard.elering.ee/api`), which publishes Nord Pool day-ahead market prices. No API key is required. Day-ahead prices for the next calendar day are normally published around 13:00 CET.
 - **Metered consumption (Finland):** Semicolon-delimited CSV exports from Fingrid's [OmaDatahub](https://oma.datahub.fi/) portal (`Mittauspisteen tunnus;Tuotteen tyyppi;Resoluutio;Yksikkötyyppi;Lukeman tyyppi;Alkuaika;Määrä;Laatu`). Both decimal commas and decimal points, UTF-8 BOM, CRLF/LF line endings, and mixed `PT15M`/`PT1H` resolutions are accepted.
+
+## Price cache
+
+Finished UTC days whose day-ahead prices are complete across all four areas (`EE`, `FI`, `LV`, `LT`) are cached on disk as `<cache-dir>/prices/YYYY-MM-DD.json`, so past days are fetched from Elering once and reused across calls and sessions. Today, tomorrow, incomplete days, and `get_current_price` are never cached and always come from the network.
+
+The cache directory is resolved in this order:
+
+1. `ELECTRICITY_MCP_CACHE_DIR`, if set (must be an absolute path; a relative path causes the server to exit on startup).
+2. `$XDG_CACHE_HOME/electricity-mcp`, if `XDG_CACHE_HOME` is set and absolute.
+3. `~/.cache/electricity-mcp`.
+
+The cache is safe to delete at any time; missing or corrupted files are simply fetched from Elering again. Cache write failures never fail a tool call.
 
 ## Units, VAT, and exclusions
 

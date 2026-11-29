@@ -1,4 +1,6 @@
-import { resolve } from "node:path";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { isAbsolute, join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { compareContractsOutputSchema } from "../../src/tools/compare-contracts.js";
 import { findCheapestWindowOutputSchema } from "../../src/tools/find-cheapest-window.js";
@@ -185,20 +187,90 @@ describe("MCP server stdio e2e", () => {
     }
   });
 
-  it("forwards allow-listed proxy vars for live runs and omits unrelated env vars", () => {
+  it("serves repeated and cross-process get_prices calls for a past fixture day from disk cache", async () => {
+    const cacheDir = await mkdtemp(join(tmpdir(), "electricity-mcp-e2e-cache-"));
+    const cacheFakeServer = await startFakeEleringServer();
+    let firstMcp: SpawnedMcpClient | undefined;
+    let secondMcp: SpawnedMcpClient | undefined;
+    const args = {
+      area: "EE",
+      start: "2025-10-15T00:00:00Z",
+      end: "2025-10-16T00:00:00Z",
+    };
+
+    try {
+      firstMcp = await spawnBuiltServer({ eleringBaseUrl: cacheFakeServer.baseUrl, cacheDir });
+
+      const firstResult = await firstMcp.client.callTool({ name: "get_prices", arguments: args });
+      assertToolSuccess(firstResult);
+      const firstParsed = getPricesOutputSchema.parse(firstResult.structuredContent);
+      expect(firstParsed.slots).toHaveLength(96);
+      expect(firstParsed.summary.complete).toBe(true);
+      expect(cacheFakeServer.requestCounts.price).toBe(1);
+
+      const secondResult = await firstMcp.client.callTool({ name: "get_prices", arguments: args });
+      assertToolSuccess(secondResult);
+      const secondParsed = getPricesOutputSchema.parse(secondResult.structuredContent);
+      expect(secondParsed).toEqual(firstParsed);
+      expect(cacheFakeServer.requestCounts.price).toBe(1);
+
+      await firstMcp.close();
+      firstMcp = undefined;
+
+      secondMcp = await spawnBuiltServer({
+        eleringBaseUrl: "http://127.0.0.1:9/api",
+        cacheDir,
+      });
+      const offlineResult = await secondMcp.client.callTool({
+        name: "get_prices",
+        arguments: args,
+      });
+      assertToolSuccess(offlineResult);
+      const offlineParsed = getPricesOutputSchema.parse(offlineResult.structuredContent);
+      expect(offlineParsed).toEqual(firstParsed);
+    } finally {
+      if (firstMcp !== undefined) {
+        await firstMcp.close();
+      }
+      if (secondMcp !== undefined) {
+        await secondMcp.close();
+      }
+      await cacheFakeServer.close();
+      await rm(cacheDir, { recursive: true, force: true });
+    }
+  });
+
+  it("forwards allow-listed proxy vars for live runs, sets a fresh temp cache dir, and omits unrelated env vars", () => {
     const sourceEnv = {
       HTTPS_PROXY: "http://proxy.internal:8080",
       http_proxy: "http://proxy.internal:8080",
       NO_PROXY: "127.0.0.1,localhost",
       NODE_USE_ENV_PROXY: "1",
+      ELECTRICITY_MCP_CACHE_DIR: "/user/real/cache",
       UNRELATED_SECRET: "should-not-leak",
     };
 
     const liveEnv = buildSpawnEnv({ sourceEnv });
+    const secondLiveEnv = buildSpawnEnv({ sourceEnv });
+    const fakeEnv = buildSpawnEnv({ eleringBaseUrl: "http://127.0.0.1:1234/api", sourceEnv });
+    const customEnv = buildSpawnEnv({ cacheDir: "/custom/test/cache", sourceEnv });
+
     expect(liveEnv["HTTPS_PROXY"]).toBe("http://proxy.internal:8080");
     expect(liveEnv["http_proxy"]).toBe("http://proxy.internal:8080");
     expect(liveEnv["NO_PROXY"]).toBe("127.0.0.1,localhost");
     expect(liveEnv["NODE_USE_ENV_PROXY"]).toBe("1");
     expect(liveEnv["UNRELATED_SECRET"]).toBeUndefined();
+
+    for (const env of [liveEnv, secondLiveEnv, fakeEnv]) {
+      const dir = env["ELECTRICITY_MCP_CACHE_DIR"];
+      expect(dir).toBeDefined();
+      expect(isAbsolute(dir ?? "")).toBe(true);
+      expect(dir?.startsWith(tmpdir())).toBe(true);
+      expect(dir).not.toBe("/user/real/cache");
+    }
+    expect(liveEnv["ELECTRICITY_MCP_CACHE_DIR"]).not.toBe(
+      secondLiveEnv["ELECTRICITY_MCP_CACHE_DIR"],
+    );
+    expect(customEnv["ELECTRICITY_MCP_CACHE_DIR"]).toBe("/custom/test/cache");
   });
 });

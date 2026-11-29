@@ -1,5 +1,9 @@
-import { resolve } from "node:path";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createCachedEleringClient } from "../../src/elering/cache.js";
+import { createEleringClient } from "../../src/elering/client.js";
 import { compareContractsOutputSchema } from "../../src/tools/compare-contracts.js";
 import { findCheapestWindowOutputSchema } from "../../src/tools/find-cheapest-window.js";
 import { getCurrentPriceOutputSchema } from "../../src/tools/get-current-price.js";
@@ -92,5 +96,35 @@ describe("MCP server live tests against dashboard.elering.ee", () => {
     expect(parsed.consumptionWeightedSpotCentsPerKwh).not.toBeNull();
     expect(parsed.contracts).toHaveLength(2);
     expect(parsed.contracts.every((c) => c.differenceVsCurrentEur !== undefined)).toBe(true);
+  });
+
+  it("caches a completed past day from live Elering and skips network on the second fetch", async () => {
+    const cacheDir = await mkdtemp(join(tmpdir(), "electricity-mcp-live-cache-"));
+    let fetchCount = 0;
+    const countingFetch: typeof globalThis.fetch = (input, init) => {
+      fetchCount += 1;
+      return globalThis.fetch(input, init);
+    };
+    try {
+      const client = createCachedEleringClient(createEleringClient({ fetch: countingFetch }), {
+        cacheDir,
+        now: () => new Date(),
+      });
+      const start = new Date("2025-10-15T00:00:00.000Z");
+      const end = new Date("2025-10-15T23:59:59.999Z");
+
+      const first = await client.getPrices(start, end);
+      expect(fetchCount).toBe(1);
+      expect(first.ee).toHaveLength(96);
+      expect(first.fi).toHaveLength(96);
+      expect(first.lv).toHaveLength(96);
+      expect(first.lt).toHaveLength(96);
+
+      const second = await client.getPrices(start, end);
+      expect(fetchCount).toBe(1);
+      expect(second).toEqual(first);
+    } finally {
+      await rm(cacheDir, { recursive: true, force: true });
+    }
   });
 });

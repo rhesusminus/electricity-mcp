@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import type { ConsumptionRow } from "../../src/consumption/datahub-csv.js";
 import { BacktestInputError } from "../../src/contracts/errors.js";
 import {
-  FI_15M_SWITCH_TIMESTAMP_SECONDS,
   alignToPriceSlotStartMs,
   computeMonthDaysCovered,
   priceContracts,
@@ -10,6 +9,7 @@ import {
   type EvaluatedContract,
 } from "../../src/contracts/cost.js";
 import type { EleringSlot } from "../../src/elering/schemas.js";
+import { ELERING_15M_SWITCH_TIMESTAMP_SECONDS } from "../../src/elering/slots.js";
 import { getLocalMonthStart, listLocalMonths } from "../../src/prices/range.js";
 
 function makeRow(isoStart: string, resolution: "PT15M" | "PT1H", kwh: number): ConsumptionRow {
@@ -47,10 +47,10 @@ describe("priceContracts", () => {
   });
 
   it("prices 15-minute consumption against hourly Elering prices before the 2025-10-01 switch", () => {
-    // 2025-09-15T10:00Z is before FI_15M_SWITCH_TIMESTAMP_SECONDS (hourly price slot)
+    // 2025-09-15T10:00Z is before ELERING_15M_SWITCH_TIMESTAMP_SECONDS (hourly price slot)
     const start = new Date("2025-09-15T10:00:00Z");
     const end = new Date("2025-09-15T11:00:00Z");
-    expect(Math.floor(start.getTime() / 1000)).toBeLessThan(FI_15M_SWITCH_TIMESTAMP_SECONDS);
+    expect(Math.floor(start.getTime() / 1000)).toBeLessThan(ELERING_15M_SWITCH_TIMESTAMP_SECONDS);
 
     const intervals: ConsumptionRow[] = [
       makeRow("2025-09-15T10:00:00Z", "PT15M", 1),
@@ -80,11 +80,11 @@ describe("priceContracts", () => {
   });
 
   it("prices hourly consumption against 15-minute Elering prices using time-weighted average", () => {
-    // 2025-10-15T10:00Z is after FI_15M_SWITCH_TIMESTAMP_SECONDS (15-min price slots)
+    // 2025-10-15T10:00Z is after ELERING_15M_SWITCH_TIMESTAMP_SECONDS (15-min price slots)
     const start = new Date("2025-10-15T10:00:00Z");
     const end = new Date("2025-10-15T11:00:00Z");
     expect(Math.floor(start.getTime() / 1000)).toBeGreaterThanOrEqual(
-      FI_15M_SWITCH_TIMESTAMP_SECONDS,
+      ELERING_15M_SWITCH_TIMESTAMP_SECONDS,
     );
 
     const intervals: ConsumptionRow[] = [makeRow("2025-10-15T10:00:00Z", "PT1H", 10)];
