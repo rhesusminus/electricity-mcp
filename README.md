@@ -24,7 +24,9 @@ These three tools accept `area` (`EE` | `FI` | `LV` | `LT`, defaulting to `EE`) 
 
 ### Finnish consumption and contract backtest tools (`FI` only)
 
-These two tools operate on metered consumption exported from Fingrid's **OmaDatahub** customer portal (`https://oma.datahub.fi/`). They perform **historical backtests only** (what each contract would have cost over a past period, not a forecast).
+These two tools operate on metered consumption exported from Fingrid's [OmaDatahub](https://oma.datahub.fi/) customer portal. Contract comparisons (`compare_contracts`) are **historical backtests only** (what each contract would have cost over a past period, not a forecast).
+
+**Privacy:** Both tools validate that all CSV files come from the same metering point, and never return the metering point ID in tool output or error messages.
 
 - **`summarize_consumption`** - Reads 1 to 50 absolute `.csv` paths (max 50 MB each) from the same metering point, merges and deduplicates `PT15M` and/or `PT1H` rows, and reports:
   - coverage start/end in ISO UTC and `Europe/Helsinki` local time
@@ -32,11 +34,11 @@ These two tools operate on metered consumption exported from Fingrid's **OmaData
   - per-month kWh and completeness across Helsinki calendar months (so you can see what months are incomplete or still missing)
   - merged missing-interval gaps inside coverage (up to 20 listed, plus total count)
   - counts of non-`OK` quality rows by code
-  - Makes no HTTP calls and never outputs the metering point ID.
+  - Makes no HTTP calls.
 - **`compare_contracts`** - Backtests 1 to 10 Finnish electricity contracts (`spot` with margin + monthly fee, or `fixed` with c/kWh + monthly fee) against the consumption CSVs over the full coverage or an explicit sub-range (up to 731 days, e.g. a single past bill period to verify accuracy).
   - Ranks contracts cheapest first with total EUR, energy EUR, prorated monthly fees EUR, effective c/kWh, monthly breakdown, and (when one contract sets `isCurrent: true`) differences vs current plus yearly-equivalent difference.
-  - Fetches FI spot prices from Elering only when at least one `spot` contract is included, one Helsinki calendar month per call in order (finished UTC days are served from the local [price cache](#price-cache) after the first fetch). Handles both pre-switch hourly FI prices and post-switch 15-minute FI prices via time-weighted overlap averaging.
-  - Missing spot prices fail the call rather than estimating; gaps in consumption inside the range emit a warning and are priced as zero use.
+  - Fetches FI spot prices from Elering only when at least one `spot` contract is included, one Helsinki calendar month per API request, sequentially (finished UTC days are served from the local [price cache](#price-cache) after the first fetch). Handles both pre-switch hourly FI prices and post-switch 15-minute FI prices via time-weighted overlap averaging.
+  - Missing spot prices fail the call rather than estimating; gaps in consumption inside the range emit a warning and are priced as zero use. Non-`OK` quality rows inside the range also emit a warning.
 
 ## Data sources and attribution
 
@@ -45,7 +47,7 @@ These two tools operate on metered consumption exported from Fingrid's **OmaData
 
 ## Price cache
 
-Finished UTC days whose day-ahead prices are complete across all four areas (`EE`, `FI`, `LV`, `LT`) are cached on disk as `<cache-dir>/prices/YYYY-MM-DD.json`, so past days are fetched from Elering once and reused across calls and sessions. Today, tomorrow, incomplete days, and `get_current_price` are never cached and always come from the network.
+Finished UTC days whose day-ahead prices are complete across all four areas (`EE`, `FI`, `LV`, `LT`) are cached on disk as `<cache-dir>/prices/YYYY-MM-DD.json`, so past days are fetched from Elering once and reused across calls and sessions. The current UTC day, future days, incomplete days, and `get_current_price` are never cached and always come from the network.
 
 The cache directory is resolved in this order:
 
@@ -68,7 +70,6 @@ The cache is safe to delete at any time; missing or corrupted files are simply f
     - from `2024-09-01`: 25.5%
     - Negative spot prices receive the same VAT multiplier (VAT is netted at invoice level, increasing the credit).
   - **Excluded:** Distribution network fees and electricity tax are excluded because they are identical regardless of electricity retailer and do not change the contract ranking.
-  - **Privacy:** Metering point IDs are validated for consistency across files and are never returned in tool output or error messages.
 
 ## Requirements
 
@@ -97,5 +98,5 @@ pnpm build       # Compile TypeScript to dist/
 After building, register the server with Claude Code using the absolute path to `dist/index.js`:
 
 ```bash
-claude mcp add electricity -- node /abs/path/dist/index.js
+claude mcp add electricity -- node /abs/path/to/electricity-mcp/dist/index.js
 ```
