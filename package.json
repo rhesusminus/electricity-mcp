@@ -1,7 +1,7 @@
 {
   "name": "electricity-mcp",
   "version": "0.1.0",
-  "description": "MCP server for Nord Pool electricity prices via the Elering dashboard API",
+  "description": "MCP server for Nord Pool electricity prices via the Elering dashboard API and Finnish electricity contract backtesting",
   "type": "module",
   "packageManager": "pnpm@12.23.0",
   "engines": {
