@@ -4,7 +4,7 @@ import { EleringError } from "../../src/elering/errors.js";
 import { assertToolSuccess, connectInMemory, extractFirstText } from "../helpers/mcp.js";
 
 describe("get_current_price tool", () => {
-  it("defaults to EE and returns current slot with slotEnd and local time", async () => {
+  it("returns current FI slot with slotEnd and Europe/Helsinki local time", async () => {
     const getCurrentPrice = vi.fn(async () =>
       Promise.resolve({ timestamp: 1795830300, price: 116 }),
     );
@@ -15,11 +15,10 @@ describe("get_current_price tool", () => {
     const { client, close } = await connectInMemory(eleringClient);
     try {
       const result = await client.callTool({ name: "get_current_price", arguments: {} });
-      expect(getCurrentPrice).toHaveBeenCalledWith("EE");
+      expect(getCurrentPrice).toHaveBeenCalledWith();
       assertToolSuccess(result);
       expect(result.structuredContent).toEqual({
-        area: "EE",
-        timeZone: "Europe/Tallinn",
+        timeZone: "Europe/Helsinki",
         start: "2026-11-28T01:45:00.000Z",
         startLocal: "2026-11-28 03:45",
         slotEnd: "2026-11-28T02:00:00.000Z",
@@ -28,15 +27,16 @@ describe("get_current_price tool", () => {
         centsPerKwh: 11.6,
       });
       const text = extractFirstText(result.content);
+      expect(text).toContain("in Finland (FI)");
       expect(text).toContain("11.600 c/kWh");
-      expect(text).toContain("Europe/Tallinn");
+      expect(text).toContain("Europe/Helsinki");
       expect(text).toContain("excludes VAT");
     } finally {
       await close();
     }
   });
 
-  it("uses Europe/Helsinki for FI", async () => {
+  it("handles negative FI prices", async () => {
     const getCurrentPrice = vi.fn(async () =>
       Promise.resolve({ timestamp: 1795830300, price: -5.5 }),
     );
@@ -48,12 +48,11 @@ describe("get_current_price tool", () => {
     try {
       const result = await client.callTool({
         name: "get_current_price",
-        arguments: { area: "FI" },
+        arguments: {},
       });
-      expect(getCurrentPrice).toHaveBeenCalledWith("FI");
+      expect(getCurrentPrice).toHaveBeenCalledWith();
       assertToolSuccess(result);
       expect(result.structuredContent).toMatchObject({
-        area: "FI",
         timeZone: "Europe/Helsinki",
         eurPerMwh: -5.5,
         centsPerKwh: -0.55,
@@ -70,7 +69,7 @@ describe("get_current_price tool", () => {
           new EleringError({
             status: 503,
             messages: ["Upstream down"],
-            url: "https://dashboard.elering.ee/api/nps/price/EE/current",
+            url: "https://dashboard.elering.ee/api/nps/price/FI/current",
           }),
         ),
       ),

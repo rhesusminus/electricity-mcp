@@ -9,9 +9,9 @@ import {
   type ConsumptionGap,
   type LoadedConsumption,
 } from "../consumption/load.js";
-import { AREA_TIMEZONES } from "../prices/areas.js";
 import { formatLocalDateTime, roundKwh } from "../prices/format.js";
 import { listLocalMonths, type LocalMonthWindow } from "../prices/range.js";
+import { HELSINKI_TZ } from "../prices/timezone.js";
 import { toToolErrorResult } from "./errors.js";
 
 export const MAX_REPORTED_GAPS = 20;
@@ -154,7 +154,7 @@ function formatGapRange(
 }
 
 function buildStructuredOutput(loaded: LoadedConsumption): SummarizeConsumptionOutput {
-  const timeZone = AREA_TIMEZONES.FI;
+  const timeZone = HELSINKI_TZ;
   const coverageStart = new Date(loaded.coverageStartMs);
   const coverageEnd = new Date(loaded.coverageEndMs);
   const months = buildMonthlySummaries(loaded.rows, {

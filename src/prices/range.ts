@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { EleringSlot } from "../elering/schemas.js";
-import { AREA_TIMEZONES, type Area } from "./areas.js";
 import { SLOT_DURATION_MS, formatYearMonth, getLocalDateTimeParts } from "./format.js";
+import { HELSINKI_TZ } from "./timezone.js";
 
 export const MAX_RANGE_DAYS = 7;
 export const MAX_RANGE_MS = MAX_RANGE_DAYS * 24 * 60 * 60 * 1000;
@@ -176,22 +176,20 @@ export function listLocalMonths(start: Date, end: Date, timeZone: string): Local
 }
 
 /**
- * Default range for `get_prices`: start of today to end of tomorrow in the area's local timezone.
+ * Default range for `get_prices`: start of today to end of tomorrow in Europe/Helsinki.
  */
-export function getDefaultPricesRange(now: Date, area: Area): TimeRange {
-  const timeZone = AREA_TIMEZONES[area];
+export function getDefaultPricesRange(now: Date): TimeRange {
   return {
-    start: getLocalDayStart(now, timeZone, 0),
-    end: getLocalDayStart(now, timeZone, 2),
+    start: getLocalDayStart(now, HELSINKI_TZ, 0),
+    end: getLocalDayStart(now, HELSINKI_TZ, 2),
   };
 }
 
 /**
  * Upper bound covering all published day-ahead prices (through tomorrow 23:45 CET / 00:45 EET day+2).
  */
-export function getPublishedHorizonEnd(now: Date, area: Area): Date {
-  const timeZone = AREA_TIMEZONES[area];
-  const endOfTomorrow = getLocalDayStart(now, timeZone, 2);
+export function getPublishedHorizonEnd(now: Date): Date {
+  const endOfTomorrow = getLocalDayStart(now, HELSINKI_TZ, 2);
   return new Date(endOfTomorrow.getTime() + 2 * 60 * 60 * 1000);
 }
 

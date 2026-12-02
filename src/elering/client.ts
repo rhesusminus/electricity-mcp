@@ -1,11 +1,9 @@
 import type { z } from "zod";
-import type { Area } from "../prices/areas.js";
 import { EleringError } from "./errors.js";
 import {
   eleringCurrentPriceResponseSchema,
   eleringErrorBodySchema,
   eleringPricesResponseSchema,
-  type EleringPricesByArea,
   type EleringSlot,
 } from "./schemas.js";
 
@@ -19,17 +17,17 @@ export interface EleringClientOptions {
 }
 
 export interface EleringClient {
-  getCurrentPrice(area: Area): Promise<EleringSlot>;
+  getCurrentPrice(): Promise<EleringSlot>;
   /**
-   * Fetch 15-minute Nord Pool price slots for all areas in `[start, end]`.
+   * Fetch Nord Pool FI price slots in `[start, end]`.
    *
-   * Elering's `end` query parameter is inclusive of the 15-minute slot whose
+   * Elering's `end` query parameter is inclusive of the slot whose
    * timestamp equals `end` (verified live on 2026-11-28: `00:00:00.000Z` to
    * `00:45:00.000Z` returns 4 slots including `00:45`, while `00:44:59.999Z`
    * returns 3 slots). Callers wanting a half-open `[start, end)` interval
    * should pass `new Date(end.getTime() - 1)`.
    */
-  getPrices(start: Date, end: Date): Promise<EleringPricesByArea>;
+  getPrices(start: Date, end: Date): Promise<EleringSlot[]>;
 }
 
 function normalizeBaseUrl(baseUrl: string): string {
@@ -150,29 +148,30 @@ export function createEleringClient(options: EleringClientOptions = {}): Elering
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
   return {
-    async getCurrentPrice(area: Area): Promise<EleringSlot> {
-      const url = `${baseUrl}/nps/price/${area}/current`;
+    async getCurrentPrice(): Promise<EleringSlot> {
+      const url = `${baseUrl}/nps/price/FI/current`;
       const { status, body } = await fetchJson(fetchFn, url, timeoutMs);
       const slots = parseApiPayload(eleringCurrentPriceResponseSchema, body, status, url);
       const slot = slots[0];
       if (slot === undefined) {
         throw new EleringError({
           status,
-          messages: [`No current price slot returned for area ${area}`],
+          messages: ["No current price slot returned for Finland (FI)"],
           url,
         });
       }
       return slot;
     },
 
-    async getPrices(start: Date, end: Date): Promise<EleringPricesByArea> {
+    async getPrices(start: Date, end: Date): Promise<EleringSlot[]> {
       const params = new URLSearchParams({
         start: start.toISOString(),
         end: end.toISOString(),
       });
       const url = `${baseUrl}/nps/price?${params.toString()}`;
       const { status, body } = await fetchJson(fetchFn, url, timeoutMs);
-      return parseApiPayload(eleringPricesResponseSchema, body, status, url);
+      const data = parseApiPayload(eleringPricesResponseSchema, body, status, url);
+      return data.fi;
     },
   };
 }

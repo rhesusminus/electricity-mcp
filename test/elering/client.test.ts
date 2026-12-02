@@ -15,9 +15,9 @@ function makeFakeFetch(
 
 describe("createEleringClient", () => {
   it("parses getCurrentPrice from a recorded Elering fixture", async () => {
-    const fixture = readFixture("current-ee.json");
+    const fixture = readFixture("current-fi.json");
     const fetchFn = makeFakeFetch((url, init) => {
-      expect(url).toBe("https://example.test/api/nps/price/EE/current");
+      expect(url).toBe("https://example.test/api/nps/price/FI/current");
       expect(init?.signal).toBeInstanceOf(AbortSignal);
       return new Response(fixture, {
         status: 200,
@@ -29,13 +29,13 @@ describe("createEleringClient", () => {
       fetch: fetchFn,
       baseUrl: "https://example.test/api/",
     });
-    const slot = await client.getCurrentPrice("EE");
+    const slot = await client.getCurrentPrice();
 
     expect(slot.timestamp).toBeTypeOf("number");
     expect(slot.price).toBeTypeOf("number");
   });
 
-  it("parses getPrices from a recorded full-day Elering fixture", async () => {
+  it("parses getPrices from a recorded full-day Elering fixture and ignores non-FI area keys", async () => {
     const fixture = readFixture("prices-day.json");
     const start = new Date("2026-11-27T22:00:00.000Z");
     const end = new Date("2026-11-28T21:45:00.000Z");
@@ -51,12 +51,35 @@ describe("createEleringClient", () => {
       fetch: fetchFn,
       baseUrl: "https://example.test/api",
     });
-    const prices = await client.getPrices(start, end);
+    const slots = await client.getPrices(start, end);
 
-    expect(prices.ee).toHaveLength(96);
-    expect(prices.fi).toHaveLength(96);
-    expect(prices.lv).toHaveLength(96);
-    expect(prices.lt).toHaveLength(96);
+    expect(slots).toHaveLength(96);
+    expect(slots[0]?.timestamp).toBeTypeOf("number");
+    expect(slots[0]?.price).toBeTypeOf("number");
+  });
+
+  it("accepts getPrices responses containing only fi or malformed extra area keys", async () => {
+    const fetchFn = makeFakeFetch(
+      () =>
+        new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              fi: [{ timestamp: 1795824000, price: 42.5 }],
+              ee: "ignored",
+              lv: null,
+            },
+          }),
+          { status: 200 },
+        ),
+    );
+    const client = createEleringClient({ fetch: fetchFn, baseUrl: "https://example.test/api" });
+    const slots = await client.getPrices(
+      new Date("2026-11-28T00:00:00.000Z"),
+      new Date("2026-11-28T00:15:00.000Z"),
+    );
+
+    expect(slots).toEqual([{ timestamp: 1795824000, price: 42.5 }]);
   });
 
   it("parses BAD_REQUEST JSON error responses into EleringError", async () => {
@@ -88,7 +111,7 @@ describe("createEleringClient", () => {
     );
     const client = createEleringClient({ fetch: fetchFn, baseUrl: "https://example.test/api" });
 
-    await expect(client.getCurrentPrice("FI")).rejects.toMatchObject({
+    await expect(client.getCurrentPrice()).rejects.toMatchObject({
       name: "EleringError",
       status: 503,
       messages: ["Service Unavailable"],
@@ -104,7 +127,7 @@ describe("createEleringClient", () => {
     );
     const client = createEleringClient({ fetch: fetchFn, baseUrl: "https://example.test/api" });
 
-    await expect(client.getCurrentPrice("EE")).rejects.toMatchObject({
+    await expect(client.getCurrentPrice()).rejects.toMatchObject({
       name: "EleringError",
       status: 200,
       messages: ["Upstream unavailable"],
@@ -122,7 +145,7 @@ describe("createEleringClient", () => {
 
     let caught: unknown;
     try {
-      await client.getCurrentPrice("EE");
+      await client.getCurrentPrice();
     } catch (error: unknown) {
       caught = error;
     }
@@ -140,10 +163,10 @@ describe("createEleringClient", () => {
     );
     const client = createEleringClient({ fetch: fetchFn, baseUrl: "https://example.test/api" });
 
-    await expect(client.getCurrentPrice("LV")).rejects.toMatchObject({
+    await expect(client.getCurrentPrice()).rejects.toMatchObject({
       name: "EleringError",
       status: 200,
-      messages: ["No current price slot returned for area LV"],
+      messages: ["No current price slot returned for Finland (FI)"],
     });
   });
 
@@ -151,7 +174,7 @@ describe("createEleringClient", () => {
     const fetchFn = makeFakeFetch(() => new Response("<html>oops</html>", { status: 200 }));
     const client = createEleringClient({ fetch: fetchFn, baseUrl: "https://example.test/api" });
 
-    await expect(client.getCurrentPrice("LT")).rejects.toMatchObject({
+    await expect(client.getCurrentPrice()).rejects.toMatchObject({
       name: "EleringError",
       status: 200,
       messages: ["Response body is not valid JSON"],
@@ -164,7 +187,7 @@ describe("createEleringClient", () => {
     });
     const client = createEleringClient({ fetch: fetchFn, baseUrl: "https://example.test/api" });
 
-    await expect(client.getCurrentPrice("EE")).rejects.toMatchObject({
+    await expect(client.getCurrentPrice()).rejects.toMatchObject({
       name: "EleringError",
       status: undefined,
       messages: ["Request failed: fetch failed"],
@@ -180,7 +203,7 @@ describe("createEleringClient", () => {
     const fetchFn = makeFakeFetch(() => new Response(brokenStream, { status: 200 }));
     const client = createEleringClient({ fetch: fetchFn, baseUrl: "https://example.test/api" });
 
-    await expect(client.getCurrentPrice("EE")).rejects.toMatchObject({
+    await expect(client.getCurrentPrice()).rejects.toMatchObject({
       name: "EleringError",
       status: 200,
       messages: ["Failed to read response body: connection reset while reading body"],
@@ -196,7 +219,7 @@ describe("createEleringClient", () => {
     const fetchFn = makeFakeFetch(() => new Response(brokenStream, { status: 502 }));
     const client = createEleringClient({ fetch: fetchFn, baseUrl: "https://example.test/api" });
 
-    await expect(client.getCurrentPrice("EE")).rejects.toMatchObject({
+    await expect(client.getCurrentPrice()).rejects.toMatchObject({
       name: "EleringError",
       status: 502,
       messages: ["Failed to read response body: timeout reading error body"],

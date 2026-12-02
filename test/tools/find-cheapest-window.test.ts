@@ -1,25 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
 import { EleringError } from "../../src/elering/errors.js";
-import type { EleringPricesByArea } from "../../src/elering/schemas.js";
+import type { EleringSlot } from "../../src/elering/schemas.js";
 import { findCheapestWindowOutputSchema } from "../../src/tools/find-cheapest-window.js";
 import { assertToolSuccess, connectInMemory, extractFirstText } from "../helpers/mcp.js";
 
-function makeEmptyPrices(): EleringPricesByArea {
-  return { ee: [], fi: [], lv: [], lt: [] };
-}
-
 describe("find_cheapest_window tool", () => {
   it("finds the cheapest contiguous window and returns formatted local times", async () => {
-    const getPrices = vi.fn(async (): Promise<EleringPricesByArea> =>
-      Promise.resolve({
-        ...makeEmptyPrices(),
-        fi: [
-          { timestamp: 1795824000, price: 90 },
-          { timestamp: 1795824900, price: 20 },
-          { timestamp: 1795825800, price: 10 },
-          { timestamp: 1795826700, price: 80 },
-        ],
-      }),
+    const getPrices = vi.fn(async (): Promise<EleringSlot[]> =>
+      Promise.resolve([
+        { timestamp: 1795824000, price: 90 },
+        { timestamp: 1795824900, price: 20 },
+        { timestamp: 1795825800, price: 10 },
+        { timestamp: 1795826700, price: 80 },
+      ]),
     );
     const { client, close } = await connectInMemory({
       getCurrentPrice: vi.fn(),
@@ -29,7 +22,6 @@ describe("find_cheapest_window tool", () => {
       const result = await client.callTool({
         name: "find_cheapest_window",
         arguments: {
-          area: "FI",
           durationMinutes: 30,
           start: "2026-11-28T00:00:00.000Z",
           end: "2026-11-28T01:00:00.000Z",
@@ -39,7 +31,6 @@ describe("find_cheapest_window tool", () => {
       assertToolSuccess(result);
       const parsed = findCheapestWindowOutputSchema.parse(result.structuredContent);
       expect(parsed.found).toBe(true);
-      expect(parsed.area).toBe("FI");
       expect(parsed.timeZone).toBe("Europe/Helsinki");
       expect(parsed.windowStart).toBe("2026-11-28T00:15:00.000Z");
       expect(parsed.windowEnd).toBe("2026-11-28T00:45:00.000Z");
@@ -48,20 +39,18 @@ describe("find_cheapest_window tool", () => {
       expect(parsed.averageEurPerMwh).toBe(15);
       expect(parsed.averageCentsPerKwh).toBe(1.5);
       expect(parsed.slots).toHaveLength(2);
+      expect(extractFirstText(result.content)).toContain("in Finland (FI)");
     } finally {
       await close();
     }
   });
 
   it("returns found=false (not an error) when not enough published data fits", async () => {
-    const getPrices = vi.fn(async (): Promise<EleringPricesByArea> =>
-      Promise.resolve({
-        ...makeEmptyPrices(),
-        ee: [
-          { timestamp: 1795824000, price: 50 },
-          { timestamp: 1795824900, price: 60 },
-        ],
-      }),
+    const getPrices = vi.fn(async (): Promise<EleringSlot[]> =>
+      Promise.resolve([
+        { timestamp: 1795824000, price: 50 },
+        { timestamp: 1795824900, price: 60 },
+      ]),
     );
     const { client, close } = await connectInMemory({
       getCurrentPrice: vi.fn(),
@@ -71,7 +60,6 @@ describe("find_cheapest_window tool", () => {
       const result = await client.callTool({
         name: "find_cheapest_window",
         arguments: {
-          area: "EE",
           durationMinutes: 60,
           start: "2026-11-28T00:00:00.000Z",
           end: "2026-11-28T04:00:00.000Z",
@@ -100,7 +88,6 @@ describe("find_cheapest_window tool", () => {
       const result = await client.callTool({
         name: "find_cheapest_window",
         arguments: {
-          area: "EE",
           durationMinutes: 60,
           start: "2026-12-01T00:00:00+02:00",
         },
@@ -127,7 +114,6 @@ describe("find_cheapest_window tool", () => {
       const result = await client.callTool({
         name: "find_cheapest_window",
         arguments: {
-          area: "EE",
           durationMinutes: 120,
           start: "2026-11-28T00:00:00.000Z",
           end: "2026-11-28T01:00:00.000Z",
@@ -147,14 +133,11 @@ describe("find_cheapest_window tool", () => {
 
   it("defaults to searching from now through the published horizon", async () => {
     const now = new Date("2026-11-28T00:00:00.000Z");
-    const getPrices = vi.fn(async (): Promise<EleringPricesByArea> =>
-      Promise.resolve({
-        ...makeEmptyPrices(),
-        ee: [
-          { timestamp: 1795824000, price: 40 },
-          { timestamp: 1795824900, price: 20 },
-        ],
-      }),
+    const getPrices = vi.fn(async (): Promise<EleringSlot[]> =>
+      Promise.resolve([
+        { timestamp: 1795824000, price: 40 },
+        { timestamp: 1795824900, price: 20 },
+      ]),
     );
     const { client, close } = await connectInMemory(
       { getCurrentPrice: vi.fn(), getPrices },

@@ -48,6 +48,7 @@ describe("MCP server stdio e2e", () => {
         expect(tool.description).toContain("excludes VAT");
       }
       expect(tool.inputSchema.type).toBe("object");
+      expect(tool.inputSchema.properties).not.toHaveProperty("area");
       expect(tool.outputSchema?.type).toBe("object");
     }
   });
@@ -55,13 +56,12 @@ describe("MCP server stdio e2e", () => {
   it("executes get_current_price over stdio against the fake Elering server", async () => {
     const result = await mcp.client.callTool({
       name: "get_current_price",
-      arguments: { area: "EE" },
+      arguments: {},
     });
 
     assertToolSuccess(result);
     const parsed = getCurrentPriceOutputSchema.parse(result.structuredContent);
-    expect(parsed.area).toBe("EE");
-    expect(parsed.timeZone).toBe("Europe/Tallinn");
+    expect(parsed.timeZone).toBe("Europe/Helsinki");
     expect(Date.parse(parsed.slotEnd) - Date.parse(parsed.start)).toBe(15 * 60 * 1000);
   });
 
@@ -69,7 +69,6 @@ describe("MCP server stdio e2e", () => {
     const result = await mcp.client.callTool({
       name: "get_prices",
       arguments: {
-        area: "EE",
         start: "2026-11-28T00:00:00+02:00",
         end: "2026-11-29T00:00:00+02:00",
       },
@@ -77,6 +76,7 @@ describe("MCP server stdio e2e", () => {
 
     assertToolSuccess(result);
     const parsed = getPricesOutputSchema.parse(result.structuredContent);
+    expect(parsed.timeZone).toBe("Europe/Helsinki");
     expect(parsed.slots).toHaveLength(96);
     expect(parsed.summary.count).toBe(96);
     expect(parsed.summary.expectedCount).toBe(96);
@@ -87,7 +87,6 @@ describe("MCP server stdio e2e", () => {
     const result = await mcp.client.callTool({
       name: "find_cheapest_window",
       arguments: {
-        area: "FI",
         durationMinutes: 120,
         start: "2026-11-28T00:00:00+02:00",
         end: "2026-11-29T00:00:00+02:00",
@@ -97,7 +96,6 @@ describe("MCP server stdio e2e", () => {
     assertToolSuccess(result);
     const parsed = findCheapestWindowOutputSchema.parse(result.structuredContent);
     expect(parsed.found).toBe(true);
-    expect(parsed.area).toBe("FI");
     expect(parsed.timeZone).toBe("Europe/Helsinki");
     expect(parsed.slots).toHaveLength(8);
     expect(parsed.windowStart).not.toBeNull();
@@ -174,7 +172,6 @@ describe("MCP server stdio e2e", () => {
       const result = await errorMcp.client.callTool({
         name: "get_prices",
         arguments: {
-          area: "EE",
           start: "2026-11-28T00:00:00+02:00",
           end: "2026-11-29T00:00:00+02:00",
         },
@@ -193,7 +190,6 @@ describe("MCP server stdio e2e", () => {
     let firstMcp: SpawnedMcpClient | undefined;
     let secondMcp: SpawnedMcpClient | undefined;
     const args = {
-      area: "EE",
       start: "2025-10-15T00:00:00Z",
       end: "2025-10-16T00:00:00Z",
     };

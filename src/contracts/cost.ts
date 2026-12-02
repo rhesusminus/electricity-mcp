@@ -1,7 +1,6 @@
 import type { ConsumptionRow } from "../consumption/datahub-csv.js";
 import type { EleringSlot } from "../elering/schemas.js";
 import { eleringSlotDurationMs } from "../elering/slots.js";
-import { AREA_TIMEZONES } from "../prices/areas.js";
 import {
   eurPerMwhToCentsPerKwh,
   formatLocalDateTime,
@@ -10,11 +9,10 @@ import {
   roundKwh,
 } from "../prices/format.js";
 import { getLocalMidnight, listLocalMonths, type LocalMonthWindow } from "../prices/range.js";
+import { HELSINKI_TZ } from "../prices/timezone.js";
 import { BacktestInputError } from "./errors.js";
 import { hasSpotContract, validateContracts, type ContractInput } from "./schemas.js";
 import { vatRateAtMs } from "./vat.js";
-
-const HELSINKI_TZ = AREA_TIMEZONES.FI;
 
 export interface PriceInterval {
   startMs: number;

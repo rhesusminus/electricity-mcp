@@ -1,25 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
 import { EleringError } from "../../src/elering/errors.js";
-import type { EleringPricesByArea } from "../../src/elering/schemas.js";
+import type { EleringSlot } from "../../src/elering/schemas.js";
 import { getPricesOutputSchema } from "../../src/tools/get-prices.js";
 import { assertToolSuccess, connectInMemory, extractFirstText } from "../helpers/mcp.js";
 
-function makeEmptyPrices(): EleringPricesByArea {
-  return { ee: [], fi: [], lv: [], lt: [] };
-}
-
 describe("get_prices tool", () => {
   it("computes summary and converts exclusive end to inclusive API end", async () => {
-    const getPrices = vi.fn(async (): Promise<EleringPricesByArea> =>
-      Promise.resolve({
-        ...makeEmptyPrices(),
-        ee: [
-          { timestamp: 1795824000, price: 100 },
-          { timestamp: 1795824900, price: 50 },
-          { timestamp: 1795825800, price: 150 },
-          { timestamp: 1795826700, price: 100 },
-        ],
-      }),
+    const getPrices = vi.fn(async (): Promise<EleringSlot[]> =>
+      Promise.resolve([
+        { timestamp: 1795824000, price: 100 },
+        { timestamp: 1795824900, price: 50 },
+        { timestamp: 1795825800, price: 150 },
+        { timestamp: 1795826700, price: 100 },
+      ]),
     );
     const { client, close } = await connectInMemory({
       getCurrentPrice: vi.fn(),
@@ -29,7 +22,6 @@ describe("get_prices tool", () => {
       const result = await client.callTool({
         name: "get_prices",
         arguments: {
-          area: "EE",
           start: "2026-11-28T00:00:00.000Z",
           end: "2026-11-28T01:00:00.000Z",
         },
@@ -51,22 +43,20 @@ describe("get_prices tool", () => {
         expectedCount: 4,
         complete: true,
       });
+      expect(extractFirstText(result.content)).toContain("in Finland (FI)");
     } finally {
       await close();
     }
   });
 
   it("computes the same integer-hundredths average as find_cheapest_window on float-sensitive sums", async () => {
-    const getPrices = vi.fn(async (): Promise<EleringPricesByArea> =>
-      Promise.resolve({
-        ...makeEmptyPrices(),
-        ee: [
-          { timestamp: 1795824000, price: -15.04 },
-          { timestamp: 1795824900, price: 218.6 },
-          { timestamp: 1795825800, price: 7.95 },
-          { timestamp: 1795826700, price: 116.15 },
-        ],
-      }),
+    const getPrices = vi.fn(async (): Promise<EleringSlot[]> =>
+      Promise.resolve([
+        { timestamp: 1795824000, price: -15.04 },
+        { timestamp: 1795824900, price: 218.6 },
+        { timestamp: 1795825800, price: 7.95 },
+        { timestamp: 1795826700, price: 116.15 },
+      ]),
     );
     const { client, close } = await connectInMemory({
       getCurrentPrice: vi.fn(),
@@ -76,7 +66,6 @@ describe("get_prices tool", () => {
       const pricesResult = await client.callTool({
         name: "get_prices",
         arguments: {
-          area: "EE",
           start: "2026-11-28T00:00:00.000Z",
           end: "2026-11-28T01:00:00.000Z",
         },
@@ -88,7 +77,6 @@ describe("get_prices tool", () => {
       const windowResult = await client.callTool({
         name: "find_cheapest_window",
         arguments: {
-          area: "EE",
           durationMinutes: 60,
           start: "2026-11-28T00:00:00.000Z",
           end: "2026-11-28T01:00:00.000Z",
@@ -110,12 +98,7 @@ describe("get_prices tool", () => {
       timestamp: 1795816800 + i * 900, // 2026-11-27T22:00:00Z + i*15m
       price: 80 + i,
     }));
-    const getPrices = vi.fn(async (): Promise<EleringPricesByArea> =>
-      Promise.resolve({
-        ...makeEmptyPrices(),
-        fi: todaySlots,
-      }),
-    );
+    const getPrices = vi.fn(async (): Promise<EleringSlot[]> => Promise.resolve(todaySlots));
     const { client, close } = await connectInMemory(
       { getCurrentPrice: vi.fn(), getPrices },
       () => new Date("2026-11-28T08:00:00.000Z"),
@@ -123,7 +106,7 @@ describe("get_prices tool", () => {
     try {
       const result = await client.callTool({
         name: "get_prices",
-        arguments: { area: "FI" },
+        arguments: {},
       });
 
       assertToolSuccess(result);

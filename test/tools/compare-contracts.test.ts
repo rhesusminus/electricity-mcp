@@ -3,16 +3,12 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { DATAHUB_CSV_HEADER } from "../../src/consumption/datahub-csv.js";
-import type { EleringPricesByArea, EleringSlot } from "../../src/elering/schemas.js";
+import type { EleringSlot } from "../../src/elering/schemas.js";
 import { compareContractsOutputSchema } from "../../src/tools/compare-contracts.js";
 import { assertToolSuccess, connectInMemory, extractFirstText } from "../helpers/mcp.js";
 
 const FIXTURES_DIR = resolve(import.meta.dirname, "../fixtures/datahub");
 const FAKE_MPID = "643000000000000000";
-
-function makeEmptyPrices(): EleringPricesByArea {
-  return { ee: [], fi: [], lv: [], lt: [] };
-}
 
 describe("compare_contracts tool", () => {
   let tempDir: string;
@@ -47,13 +43,12 @@ describe("compare_contracts tool", () => {
       { timestamp: Date.parse("2025-09-30T21:00:00Z") / 1000, price: 60 },
       { timestamp: Date.parse("2025-09-30T22:00:00Z") / 1000, price: 80 },
     ];
-    const getPrices = vi.fn(async (start: Date, end: Date): Promise<EleringPricesByArea> => {
+    const getPrices = vi.fn(async (start: Date, end: Date): Promise<EleringSlot[]> => {
       const startMs = start.getTime();
       const endMs = end.getTime();
-      return Promise.resolve({
-        ...makeEmptyPrices(),
-        fi: allFiSlots.filter((s) => s.timestamp * 1000 >= startMs && s.timestamp * 1000 <= endMs),
-      });
+      return Promise.resolve(
+        allFiSlots.filter((s) => s.timestamp * 1000 >= startMs && s.timestamp * 1000 <= endMs),
+      );
     });
 
     const { client, close } = await connectInMemory({

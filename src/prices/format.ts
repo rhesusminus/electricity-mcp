@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { EleringSlot } from "../elering/schemas.js";
-import { AREA_TIMEZONES, type Area } from "./areas.js";
+import { HELSINKI_TZ } from "./timezone.js";
 
 export const SLOT_DURATION_MINUTES = 15;
 export const SLOT_DURATION_SECONDS = SLOT_DURATION_MINUTES * 60;
@@ -137,12 +137,11 @@ export function formatLocalYearMonth(date: Date, timeZone: string): string {
   return formatYearMonth(parts.year, parts.month);
 }
 
-export function formatPriceSlot(slot: EleringSlot, area: Area): FormattedPriceSlot {
+export function formatPriceSlot(slot: EleringSlot): FormattedPriceSlot {
   const startDate = new Date(slot.timestamp * 1000);
-  const timeZone = AREA_TIMEZONES[area];
   return {
     start: startDate.toISOString(),
-    startLocal: formatLocalDateTime(startDate, timeZone),
+    startLocal: formatLocalDateTime(startDate, HELSINKI_TZ),
     ...formatPricePoint(slot.price),
   };
 }

@@ -82,7 +82,7 @@ describe("format", () => {
   });
 
   it("formats a price slot with UTC ISO, local time, EUR/MWh, and c/kWh", () => {
-    const formatted = formatPriceSlot({ timestamp: 1795824000, price: 150.12 }, "EE");
+    const formatted = formatPriceSlot({ timestamp: 1795824000, price: 150.12 });
     expect(formatted).toEqual({
       start: "2026-11-28T00:00:00.000Z",
       startLocal: "2026-11-28 02:00",

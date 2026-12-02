@@ -16,7 +16,6 @@ import {
   type ContractInput,
 } from "../contracts/schemas.js";
 import type { EleringSlot } from "../elering/schemas.js";
-import { AREA_RESPONSE_KEYS, AREA_TIMEZONES } from "../prices/areas.js";
 import { formatLocalDateTime, roundTo } from "../prices/format.js";
 import {
   RangeValidationError,
@@ -26,10 +25,10 @@ import {
   validateTimeRange,
   type TimeRange,
 } from "../prices/range.js";
+import { HELSINKI_TZ } from "../prices/timezone.js";
 import type { ServerDeps } from "../server.js";
 import { toToolErrorResult } from "./errors.js";
 
-const HELSINKI_TZ = AREA_TIMEZONES.FI;
 export const MAX_COMPARE_RANGE_DAYS = 731;
 export const MAX_COMPARE_RANGE_MS = MAX_COMPARE_RANGE_DAYS * 24 * 60 * 60 * 1000;
 
@@ -213,11 +212,11 @@ async function fetchMonthlyFiSpotSlots(deps: ServerDeps, range: TimeRange): Prom
     if (chunkStartMs >= chunkEndMs) {
       continue;
     }
-    const pricesByArea = await deps.eleringClient.getPrices(
+    const slots = await deps.eleringClient.getPrices(
       new Date(chunkStartMs),
       toInclusiveApiEnd(new Date(chunkEndMs)),
     );
-    for (const slot of pricesByArea[AREA_RESPONSE_KEYS.FI]) {
+    for (const slot of slots) {
       collected.push(slot);
     }
   }
