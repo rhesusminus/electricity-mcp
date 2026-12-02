@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { EleringSlot } from "../../src/elering/schemas.js";
-import { findCheapestWindow } from "../../src/prices/cheapest-window.js";
+import { ELERING_15M_SWITCH_TIMESTAMP_SECONDS } from "../../src/elering/slots.js";
+import { findCheapestWindow, toQuarterHourSlots } from "../../src/prices/cheapest-window.js";
 
 const BASE_TS = 1795824000; // 2026-11-28T00:00:00Z
 const STEP = 900; // 15 minutes
@@ -132,5 +133,44 @@ describe("findCheapestWindow", () => {
     expect(() => findCheapestWindow(slots, 0)).toThrow(RangeError);
     expect(() => findCheapestWindow(slots, 20)).toThrow(RangeError);
     expect(() => findCheapestWindow(slots, 1455)).toThrow(RangeError);
+  });
+
+  it("finds a cheapest window across pre-switch hourly slots", () => {
+    const hourStart = Date.parse("2025-09-10T00:00:00.000Z") / 1000;
+    const hourlySlots: EleringSlot[] = [
+      { timestamp: hourStart, price: 100 },
+      { timestamp: hourStart + 3600, price: 20 },
+      { timestamp: hourStart + 7200, price: 30 },
+      { timestamp: hourStart + 10800, price: 80 },
+    ];
+
+    const match = findCheapestWindow(hourlySlots, 90);
+    expect(match).not.toBeNull();
+    expect(match?.windowStartTimestamp).toBe(hourStart + 3600);
+    expect(match?.windowEndTimestamp).toBe(hourStart + 3600 + 90 * 60);
+    expect(match?.averageEurPerMwh).toBe(23.33);
+    expect(match?.slots).toHaveLength(6);
+  });
+});
+
+describe("toQuarterHourSlots", () => {
+  it("expands pre-switch hourly slots into four 15-minute slots and preserves post-switch slots", () => {
+    const lastHourlyTs = ELERING_15M_SWITCH_TIMESTAMP_SECONDS - 3600;
+    const firstQuarterTs = ELERING_15M_SWITCH_TIMESTAMP_SECONDS;
+
+    const expanded = toQuarterHourSlots([
+      { timestamp: lastHourlyTs, price: 50 },
+      { timestamp: firstQuarterTs, price: 60 },
+      { timestamp: firstQuarterTs + 900, price: 70 },
+    ]);
+
+    expect(expanded).toEqual([
+      { timestamp: lastHourlyTs, price: 50 },
+      { timestamp: lastHourlyTs + 900, price: 50 },
+      { timestamp: lastHourlyTs + 1800, price: 50 },
+      { timestamp: lastHourlyTs + 2700, price: 50 },
+      { timestamp: firstQuarterTs, price: 60 },
+      { timestamp: firstQuarterTs + 900, price: 70 },
+    ]);
   });
 });

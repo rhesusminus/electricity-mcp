@@ -1,10 +1,15 @@
 import { z } from "zod";
 import type { EleringSlot } from "../elering/schemas.js";
+import {
+  SLOT_DURATION_MINUTES,
+  SLOT_DURATION_MS,
+  SLOT_DURATION_SECONDS,
+  eleringSlotDurationMinutes,
+  type SlotDurationMinutes,
+} from "../elering/slots.js";
 import { HELSINKI_TZ } from "./timezone.js";
 
-export const SLOT_DURATION_MINUTES = 15;
-export const SLOT_DURATION_SECONDS = SLOT_DURATION_MINUTES * 60;
-export const SLOT_DURATION_MS = SLOT_DURATION_SECONDS * 1000;
+export { SLOT_DURATION_MINUTES, SLOT_DURATION_MS, SLOT_DURATION_SECONDS };
 
 export const pricePointSchema = z.object({
   eurPerMwh: z.number(),
@@ -16,6 +21,7 @@ export type PricePoint = z.infer<typeof pricePointSchema>;
 export const formattedPriceSlotSchema = pricePointSchema.extend({
   start: z.string(),
   startLocal: z.string(),
+  durationMinutes: z.union([z.literal(15), z.literal(60)]),
 });
 
 export type FormattedPriceSlot = z.infer<typeof formattedPriceSlotSchema>;
@@ -137,11 +143,15 @@ export function formatLocalYearMonth(date: Date, timeZone: string): string {
   return formatYearMonth(parts.year, parts.month);
 }
 
-export function formatPriceSlot(slot: EleringSlot): FormattedPriceSlot {
+export function formatPriceSlot(
+  slot: EleringSlot,
+  durationMinutes: SlotDurationMinutes = eleringSlotDurationMinutes(slot.timestamp),
+): FormattedPriceSlot {
   const startDate = new Date(slot.timestamp * 1000);
   return {
     start: startDate.toISOString(),
     startLocal: formatLocalDateTime(startDate, HELSINKI_TZ),
+    durationMinutes,
     ...formatPricePoint(slot.price),
   };
 }

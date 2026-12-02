@@ -102,6 +102,43 @@ describe("MCP server stdio e2e", () => {
     expect(parsed.windowEnd).not.toBeNull();
   });
 
+  it("handles pre-2025-10-01 hourly prices in get_prices and find_cheapest_window", async () => {
+    const pricesResult = await mcp.client.callTool({
+      name: "get_prices",
+      arguments: {
+        start: "2025-09-10T00:00:00+03:00",
+        end: "2025-09-11T00:00:00+03:00",
+      },
+    });
+    assertToolSuccess(pricesResult);
+    const parsedPrices = getPricesOutputSchema.parse(pricesResult.structuredContent);
+    expect(parsedPrices.slots).toHaveLength(24);
+    expect(parsedPrices.slots.every((slot) => slot.durationMinutes === 60)).toBe(true);
+    expect(parsedPrices.summary.count).toBe(24);
+    expect(parsedPrices.summary.expectedCount).toBe(24);
+    expect(parsedPrices.summary.complete).toBe(true);
+    expect(extractFirstText(pricesResult.content)).toContain(
+      "Published coverage: 2025-09-10 00:00 to 2025-09-11 00:00 (Europe/Helsinki).",
+    );
+
+    const windowResult = await mcp.client.callTool({
+      name: "find_cheapest_window",
+      arguments: {
+        durationMinutes: 180,
+        start: "2025-09-10T00:00:00+03:00",
+        end: "2025-09-11T00:00:00+03:00",
+      },
+    });
+    assertToolSuccess(windowResult);
+    const parsedWindow = findCheapestWindowOutputSchema.parse(windowResult.structuredContent);
+    expect(parsedWindow.found).toBe(true);
+    expect(parsedWindow.slots).toHaveLength(12);
+    expect(parsedWindow.slots.every((slot) => slot.durationMinutes === 15)).toBe(true);
+    expect(extractFirstText(windowResult.content)).toContain(
+      "Prices before 2025-10-01 are hourly; each hour's price applies to its four 15-minute slots.",
+    );
+  });
+
   it("executes summarize_consumption over stdio against local CSV fixtures", async () => {
     const fixturesDir = resolve(import.meta.dirname, "../fixtures/datahub");
     const result = await mcp.client.callTool({

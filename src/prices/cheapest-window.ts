@@ -1,6 +1,8 @@
 import type { EleringSlot } from "../elering/schemas.js";
+import { eleringSlotDurationMs } from "../elering/slots.js";
 import {
   SLOT_DURATION_MINUTES,
+  SLOT_DURATION_MS,
   SLOT_DURATION_SECONDS,
   formatAveragePricePoint,
   toHundredths,
@@ -89,7 +91,26 @@ function locateBestWindowStart(
 }
 
 /**
+ * Expand pre-2025-10-01 hourly slots into four 15-minute slots at the same price.
+ * Post-switch 15-minute slots are returned unchanged.
+ */
+export function toQuarterHourSlots(slots: readonly EleringSlot[]): EleringSlot[] {
+  const expanded: EleringSlot[] = [];
+  for (const slot of slots) {
+    const steps = eleringSlotDurationMs(slot.timestamp) / SLOT_DURATION_MS;
+    for (let i = 0; i < steps; i += 1) {
+      expanded.push({
+        timestamp: slot.timestamp + i * SLOT_DURATION_SECONDS,
+        price: slot.price,
+      });
+    }
+  }
+  return expanded;
+}
+
+/**
  * Find the contiguous 15-minute slot window of `durationMinutes` with the lowest average price.
+ * Hourly slots before 2025-10-01 are split into four 15-minute slots at the same price.
  * Ties are broken in favour of the earliest window. A window never spans missing slots.
  */
 export function findCheapestWindow(
@@ -97,7 +118,7 @@ export function findCheapestWindow(
   durationMinutes: number,
 ): CheapestWindowMatch | null {
   const windowSize = validateDurationMinutes(durationMinutes);
-  const uniqueSlots = deduplicateSortedSlots(slots);
+  const uniqueSlots = deduplicateSortedSlots(toQuarterHourSlots(deduplicateSortedSlots(slots)));
   if (uniqueSlots.length < windowSize) {
     return null;
   }

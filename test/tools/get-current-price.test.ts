@@ -21,6 +21,7 @@ describe("get_current_price tool", () => {
         timeZone: "Europe/Helsinki",
         start: "2026-11-28T01:45:00.000Z",
         startLocal: "2026-11-28 03:45",
+        durationMinutes: 15,
         slotEnd: "2026-11-28T02:00:00.000Z",
         slotEndLocal: "2026-11-28 04:00",
         eurPerMwh: 116,

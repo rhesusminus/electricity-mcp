@@ -6,7 +6,7 @@ import { z } from "zod";
 import { filterSlotsInRange } from "../prices/range.js";
 import type { EleringClient } from "./client.js";
 import { eleringSlotSchema, type EleringSlot } from "./schemas.js";
-import { eleringSlotDurationMs } from "./slots.js";
+import { listExpectedSlotStartsMs } from "./slots.js";
 
 const CACHE_VERSION = 2;
 const CACHE_SUBDIR = "prices";
@@ -71,26 +71,14 @@ function listUtcDays(startMs: number, endMs: number): UtcDay[] {
   return days;
 }
 
-function expectedDaySlotTimestamps(dayStartMs: number): number[] {
-  const dayEndMs = dayStartMs + DAY_MS;
-  const timestamps: number[] = [];
-  let cursorMs = dayStartMs;
-
-  while (cursorMs < dayEndMs) {
-    const timestampSeconds = Math.floor(cursorMs / 1000);
-    timestamps.push(timestampSeconds);
-    cursorMs += eleringSlotDurationMs(timestampSeconds);
-  }
-  return timestamps;
-}
-
 function isCompleteDay(slots: readonly EleringSlot[], dayStartMs: number): boolean {
-  const expectedTimestamps = expectedDaySlotTimestamps(dayStartMs);
-  if (slots.length !== expectedTimestamps.length) {
+  const expectedStartsMs = listExpectedSlotStartsMs(dayStartMs, dayStartMs + DAY_MS);
+  if (slots.length !== expectedStartsMs.length) {
     return false;
   }
-  for (let i = 0; i < expectedTimestamps.length; i += 1) {
-    if (slots[i]?.timestamp !== expectedTimestamps[i]) {
+  for (let i = 0; i < expectedStartsMs.length; i += 1) {
+    const slot = slots[i];
+    if (slot === undefined || slot.timestamp * 1000 !== expectedStartsMs[i]) {
       return false;
     }
   }

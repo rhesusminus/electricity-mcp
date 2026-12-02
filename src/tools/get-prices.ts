@@ -2,7 +2,6 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
-  SLOT_DURATION_MS,
   formatAveragePricePoint,
   formatLocalDateTime,
   formatPricePoint,
@@ -111,7 +110,7 @@ function formatPricesText(output: GetPricesOutput, now: Date): string {
     );
     if (first !== undefined && last !== undefined) {
       const coveredEnd = formatLocalDateTime(
-        new Date(Date.parse(last.start) + SLOT_DURATION_MS),
+        new Date(Date.parse(last.start) + last.durationMinutes * 60_000),
         output.timeZone,
       );
       lines.push(`Published coverage: ${first.startLocal} to ${coveredEnd} (${output.timeZone}).`);
@@ -126,7 +125,7 @@ function formatPricesText(output: GetPricesOutput, now: Date): string {
       ? " Tomorrow's day-ahead prices may not be published yet (normally published around 13:00 CET)."
       : "";
     lines.push(
-      `Incomplete data: ${String(missing)} of ${String(summary.expectedCount)} expected 15-minute slots are missing.${tomorrowHint}`,
+      `Incomplete data: ${String(missing)} of ${String(summary.expectedCount)} expected price slots are missing.${tomorrowHint}`,
     );
   }
 
@@ -144,7 +143,7 @@ export function registerGetPrices(server: McpServer, deps: ServerDeps): void {
     {
       title: "Get electricity prices for a time range",
       description:
-        "Get 15-minute Nord Pool day-ahead electricity prices and summary statistics (min, max, average, completeness) for Finland (FI) over a time range up to 7 days. Defaults to start of today through end of tomorrow in Europe/Helsinki time. Reports raw exchange prices only; excludes VAT, network fees, and retailer margin.",
+        "Get Nord Pool day-ahead electricity price slots (15-minute, or hourly before 2025-10-01) and summary statistics (min, max, average, completeness) for Finland (FI) over a time range up to 7 days. Defaults to start of today through end of tomorrow in Europe/Helsinki time. Reports raw exchange prices only; excludes VAT, network fees, and retailer margin.",
       inputSchema: getPricesInputSchema,
       outputSchema: getPricesOutputSchema,
       annotations: {

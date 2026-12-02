@@ -1,8 +1,8 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { eleringSlotEndMs } from "../elering/slots.js";
 import {
-  SLOT_DURATION_MS,
   formatLocalDateTime,
   formatLocalTime,
   formatPriceSlot,
@@ -37,7 +37,7 @@ export function registerGetCurrentPrice(server: McpServer, deps: ServerDeps): vo
     {
       title: "Get current electricity price",
       description:
-        "Get the current 15-minute Nord Pool day-ahead electricity price for Finland (FI) from the Elering API. Reports raw exchange price only; excludes VAT, network fees, and retailer margin.",
+        "Get the current Nord Pool day-ahead electricity price slot (15-minute, or hourly before 2025-10-01) for Finland (FI) from the Elering API. Reports raw exchange price only; excludes VAT, network fees, and retailer margin.",
       inputSchema: getCurrentPriceInputSchema,
       outputSchema: getCurrentPriceOutputSchema,
       annotations: {
@@ -50,7 +50,7 @@ export function registerGetCurrentPrice(server: McpServer, deps: ServerDeps): vo
       try {
         const rawSlot = await deps.eleringClient.getCurrentPrice();
         const formatted = formatPriceSlot(rawSlot);
-        const slotEndDate = new Date(rawSlot.timestamp * 1000 + SLOT_DURATION_MS);
+        const slotEndDate = new Date(eleringSlotEndMs(rawSlot));
 
         const structuredContent: GetCurrentPriceOutput = {
           timeZone: HELSINKI_TZ,

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { EleringSlot } from "../elering/schemas.js";
-import { SLOT_DURATION_MS, formatYearMonth, getLocalDateTimeParts } from "./format.js";
+import { listExpectedSlotStartsMs } from "../elering/slots.js";
+import { formatYearMonth, getLocalDateTimeParts } from "./format.js";
 import { HELSINKI_TZ } from "./timezone.js";
 
 export const MAX_RANGE_DAYS = 7;
@@ -77,12 +78,10 @@ export function resolveTimeRange(options: ResolveTimeRangeOptions): TimeRange {
 }
 
 /**
- * Count the number of 15-minute slots starting in the half-open interval `[start, end)`.
+ * Count the number of expected Elering price slots starting in the half-open interval `[start, end)`.
  */
 export function countExpectedSlots(start: Date, end: Date): number {
-  const firstSlotMs = Math.ceil(start.getTime() / SLOT_DURATION_MS) * SLOT_DURATION_MS;
-  const endSlotMs = Math.ceil(end.getTime() / SLOT_DURATION_MS) * SLOT_DURATION_MS;
-  return Math.max(0, (endSlotMs - firstSlotMs) / SLOT_DURATION_MS);
+  return listExpectedSlotStartsMs(start.getTime(), end.getTime()).length;
 }
 
 /**

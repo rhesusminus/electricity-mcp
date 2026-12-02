@@ -118,7 +118,7 @@ describe("get_prices tool", () => {
       expect(parsed.summary.complete).toBe(false);
 
       const text = extractFirstText(result.content);
-      expect(text).toContain("96 of 192 expected 15-minute slots are missing");
+      expect(text).toContain("96 of 192 expected price slots are missing");
       expect(text).toContain("Tomorrow's day-ahead prices may not be published yet");
     } finally {
       await close();

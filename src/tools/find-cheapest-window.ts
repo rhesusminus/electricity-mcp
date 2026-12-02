@@ -1,14 +1,17 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { eleringSlotDurationMs } from "../elering/slots.js";
 import {
   MAX_WINDOW_MINUTES,
   MIN_WINDOW_MINUTES,
   findCheapestWindow,
+  toQuarterHourSlots,
   type CheapestWindowMatch,
 } from "../prices/cheapest-window.js";
 import {
   SLOT_DURATION_MINUTES,
+  SLOT_DURATION_MS,
   formatLocalDateTime,
   formatPriceSlot,
   formattedPriceSlotSchema,
@@ -134,6 +137,7 @@ function buildFoundResult(
   durationMinutes: number,
   range: TimeRange,
   match: CheapestWindowMatch,
+  includedHourlySlots: boolean,
 ): CallToolResult {
   const windowStartDate = new Date(match.windowStartTimestamp * 1000);
   const windowEndDate = new Date(match.windowEndTimestamp * 1000);
@@ -149,18 +153,25 @@ function buildFoundResult(
     windowEndLocal: formatLocalDateTime(windowEndDate, HELSINKI_TZ),
     averageEurPerMwh: match.averageEurPerMwh,
     averageCentsPerKwh: match.averageCentsPerKwh,
-    slots: match.slots.map((slot) => formatPriceSlot(slot)),
+    slots: match.slots.map((slot) => formatPriceSlot(slot, SLOT_DURATION_MINUTES)),
   };
 
-  const text = [
+  const lines = [
     `Cheapest ${String(durationMinutes)}-minute window in Finland (FI):`,
     `Window: ${structuredContent.windowStartLocal ?? ""} to ${structuredContent.windowEndLocal ?? ""} (${HELSINKI_TZ})`,
     `Average price: ${match.averageCentsPerKwh.toFixed(3)} c/kWh (${match.averageEurPerMwh.toFixed(2)} EUR/MWh) across ${String(structuredContent.slots.length)} contiguous 15-minute slots.`,
+  ];
+  if (includedHourlySlots) {
+    lines.push(
+      "Prices before 2025-10-01 are hourly; each hour's price applies to its four 15-minute slots.",
+    );
+  }
+  lines.push(
     "Note: Raw Nord Pool exchange price; excludes VAT, network fees, and retailer margin.",
-  ].join("\n");
+  );
 
   return {
-    content: [{ type: "text", text }],
+    content: [{ type: "text", text: lines.join("\n") }],
     structuredContent,
   };
 }
@@ -183,19 +194,23 @@ async function handleFindCheapestWindow(
   const { range } = resolved;
   const rawSlots = await deps.eleringClient.getPrices(range.start, toInclusiveApiEnd(range.end));
   const areaSlots = filterSlotsInRange(rawSlots, range.start, range.end);
+  const includedHourlySlots = areaSlots.some(
+    (slot) => eleringSlotDurationMs(slot.timestamp) > SLOT_DURATION_MS,
+  );
   const match = findCheapestWindow(areaSlots, args.durationMinutes);
 
   if (match === null) {
     const neededSlots = args.durationMinutes / SLOT_DURATION_MINUTES;
+    const receivedSlots = toQuarterHourSlots(areaSlots).length;
     return buildNotFoundResult({
       durationMinutes: args.durationMinutes,
       searchStart: range.start,
       searchEnd: range.end,
-      message: `Not enough published data in range to fit a contiguous ${String(args.durationMinutes)}-minute window (received ${String(areaSlots.length)} 15-minute slots; need ${String(neededSlots)} contiguous slots). Day-ahead prices for tomorrow normally appear around 13:00 CET.`,
+      message: `Not enough published data in range to fit a contiguous ${String(args.durationMinutes)}-minute window (received ${String(receivedSlots)} 15-minute slots; need ${String(neededSlots)} contiguous slots). Day-ahead prices for tomorrow normally appear around 13:00 CET.`,
     });
   }
 
-  return buildFoundResult(args.durationMinutes, range, match);
+  return buildFoundResult(args.durationMinutes, range, match, includedHourlySlots);
 }
 
 export function registerFindCheapestWindow(server: McpServer, deps: ServerDeps): void {
@@ -206,7 +221,7 @@ export function registerFindCheapestWindow(server: McpServer, deps: ServerDeps):
     {
       title: "Find cheapest electricity window",
       description:
-        "Find the cheapest contiguous window of a given duration (15 to 1440 minutes, multiple of 15) in Nord Pool day-ahead electricity prices for Finland (FI). Defaults to searching from now through the last published slot. Never spans gaps in data. Reports raw exchange price only; excludes VAT, network fees, and retailer margin.",
+        "Find the cheapest contiguous window of a given duration (15 to 1440 minutes, multiple of 15) in Nord Pool day-ahead electricity prices (15-minute slots, or hourly before 2025-10-01) for Finland (FI). Defaults to searching from now through the last published slot. Never spans gaps in data. Reports raw exchange price only; excludes VAT, network fees, and retailer margin.",
       inputSchema: findCheapestWindowInputSchema,
       outputSchema: findCheapestWindowOutputSchema,
       annotations: {
