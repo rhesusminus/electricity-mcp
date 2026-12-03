@@ -82,22 +82,47 @@ describe("loadConsumptionFiles", () => {
     ]);
   });
 
-  it("rejects conflicting duplicate intervals with different kWh", async () => {
-    const fileA = join(tempDir, "dup-a.csv");
-    const fileB = join(tempDir, "dup-b.csv");
+  it("rejects conflicting duplicate intervals with different kWh unless exactly one is OK", async () => {
+    const okA = join(tempDir, "dup-ok-a.csv");
+    const okB = join(tempDir, "dup-ok-b.csv");
+    const arvA = join(tempDir, "dup-arv-a.csv");
+    const arvB = join(tempDir, "dup-arv-b.csv");
     await writeFile(
-      fileA,
+      okA,
       `${DATAHUB_CSV_HEADER}\n${FAKE_MPID};8716867000030;PT15M;kWh;BN01;2025-10-01T00:00:00Z;0,200000;OK\n`,
     );
     await writeFile(
-      fileB,
+      okB,
       `${DATAHUB_CSV_HEADER}\n${FAKE_MPID};8716867000030;PT15M;kWh;BN01;2025-10-01T00:00:00Z;0,250000;OK\n`,
     );
+    await writeFile(
+      arvA,
+      `${DATAHUB_CSV_HEADER}\n${FAKE_MPID};8716867000030;PT15M;kWh;BN01;2025-10-01T00:00:00Z;0,500000;ARV\n`,
+    );
+    await writeFile(
+      arvB,
+      `${DATAHUB_CSV_HEADER}\n${FAKE_MPID};8716867000030;PT15M;kWh;BN01;2025-10-01T00:00:00Z;0,550000;ARV\n`,
+    );
 
-    await expect(loadConsumptionFiles([fileA, fileB])).rejects.toThrow(ConsumptionError);
-    await expect(loadConsumptionFiles([fileA, fileB])).rejects.toThrow(
+    // Two differing OK rows -> conflict
+    await expect(loadConsumptionFiles([okA, okB])).rejects.toThrow(ConsumptionError);
+    await expect(loadConsumptionFiles([okA, okB])).rejects.toThrow(
       "Conflicting duplicate interval starting at 2025-10-01T00:00:00.000Z",
     );
+
+    // Two differing non-OK rows -> conflict
+    await expect(loadConsumptionFiles([arvA, arvB])).rejects.toThrow(
+      "Conflicting duplicate interval starting at 2025-10-01T00:00:00.000Z",
+    );
+
+    // One ARV and one OK -> keeps OK in either file order
+    const arvThenOk = await loadConsumptionFiles([arvA, okA]);
+    expect(arvThenOk.totalKwh).toBe(0.2);
+    expect(arvThenOk.nonOkQualityCounts).toEqual({});
+
+    const okThenArv = await loadConsumptionFiles([okA, arvA]);
+    expect(okThenArv.totalKwh).toBe(0.2);
+    expect(okThenArv.nonOkQualityCounts).toEqual({});
   });
 
   it("rejects mismatched metering point IDs across files without leaking either ID", async () => {

@@ -262,4 +262,43 @@ describe("summarize_consumption tool", () => {
       await close();
     }
   });
+
+  it("prefers finalized OK reading over earlier ARV estimate when overlapping exports differ in kWh", async () => {
+    const estimateFile = join(tempDir, "overlap-estimate.csv");
+    const finalizedFile = join(tempDir, "overlap-finalized.csv");
+    await writeFile(
+      estimateFile,
+      [
+        DATAHUB_CSV_HEADER,
+        `${FAKE_MPID};8716867000030;PT15M;kWh;BN01;2025-10-01T00:00:00Z;0,500000;ARV`,
+      ].join("\n"),
+      "utf8",
+    );
+    await writeFile(
+      finalizedFile,
+      [
+        DATAHUB_CSV_HEADER,
+        `${FAKE_MPID};8716867000030;PT15M;kWh;BN01;2025-10-01T00:00:00Z;0,600000;OK`,
+      ].join("\n"),
+      "utf8",
+    );
+
+    const { client, close } = await connectInMemory({
+      getCurrentPrice: vi.fn(),
+      getPrices: vi.fn(),
+    });
+    try {
+      const result = await client.callTool({
+        name: "summarize_consumption",
+        arguments: { files: [estimateFile, finalizedFile] },
+      });
+
+      assertToolSuccess(result);
+      const parsed = summarizeConsumptionOutputSchema.parse(result.structuredContent);
+      expect(parsed.totalKwh).toBe(0.6);
+      expect(parsed.nonOkQuality).toEqual({ totalCount: 0, countsByValue: {} });
+    } finally {
+      await close();
+    }
+  });
 });

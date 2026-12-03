@@ -90,6 +90,13 @@ function mergeAndDeduplicateRows(allRows: readonly ConsumptionRow[]): Consumptio
         );
       }
       if (row.kwh !== previous.kwh) {
+        if (previous.quality !== "OK" && row.quality === "OK") {
+          merged[merged.length - 1] = row;
+          continue;
+        }
+        if (previous.quality === "OK" && row.quality !== "OK") {
+          continue;
+        }
         throw new ConsumptionError(
           `Conflicting duplicate interval starting at ${new Date(row.startMs).toISOString()}: values ${String(previous.kwh)} kWh and ${String(row.kwh)} kWh differ.`,
         );

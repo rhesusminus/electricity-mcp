@@ -53,10 +53,29 @@ describe("parseDatahubCsv", () => {
     expect(parsed.rows[1]?.resolution).toBe("PT15M");
   });
 
-  it("rejects wrong headers", () => {
+  it("rejects wrong headers with a Finnish language export hint", () => {
     const wrongHeader = readFixture("datahub/wrong-header.csv");
     expect(() => parseDatahubCsv(wrongHeader)).toThrow(ConsumptionError);
     expect(() => parseDatahubCsv(wrongHeader)).toThrow("Unexpected Datahub CSV header");
+    expect(() => parseDatahubCsv(wrongHeader)).toThrow(
+      "Export the CSV from OmaDatahub with the Finnish language setting.",
+    );
+  });
+
+  it("rejects negative kWh quantities as production or export data", () => {
+    const negComma = `${DATAHUB_CSV_HEADER}\n${FAKE_MPID};8716867000030;PT15M;kWh;BN01;2025-10-01T00:00:00Z;-0,5;OK\n`;
+    expect(() => parseDatahubCsv(negComma)).toThrow(
+      'Negative quantity "-0,5" on line 2: only consumption exports are supported (this looks like production or export data).',
+    );
+
+    const negDot = `${DATAHUB_CSV_HEADER}\n${FAKE_MPID};8716867000030;PT15M;kWh;BN01;2025-10-01T00:00:00Z;-1.25;OK\n`;
+    expect(() => parseDatahubCsv(negDot)).toThrow(
+      'Negative quantity "-1.25" on line 2: only consumption exports are supported (this looks like production or export data).',
+    );
+
+    const negZero = `${DATAHUB_CSV_HEADER}\n${FAKE_MPID};8716867000030;PT15M;kWh;BN01;2025-10-01T00:00:00Z;-0,000000;OK\n`;
+    expect(parseDatahubCsv(negZero).rows[0]?.kwh).toBe(0);
+    expect(Object.is(parseDatahubCsv(negZero).rows[0]?.kwh, -0)).toBe(false);
   });
 
   it("rejects empty files and header-only files", () => {
