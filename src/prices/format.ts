@@ -89,17 +89,28 @@ export function formatAveragePricePoint(sumHundredths: number, count: number): P
   return formatPricePointFromHundredths(avgHundredths);
 }
 
+const dateTimeFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function getDateTimeFormatter(timeZone: string): Intl.DateTimeFormat {
+  let formatter = dateTimeFormatters.get(timeZone);
+  if (formatter === undefined) {
+    formatter = new Intl.DateTimeFormat("en-GB", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    });
+    dateTimeFormatters.set(timeZone, formatter);
+  }
+  return formatter;
+}
+
 export function getLocalDateTimeParts(date: Date, timeZone: string): LocalDateTimeParts {
-  const formatter = new Intl.DateTimeFormat("en-GB", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23",
-  });
+  const formatter = getDateTimeFormatter(timeZone);
   const map = new Map<Intl.DateTimeFormatPartTypes, number>();
   for (const part of formatter.formatToParts(date)) {
     if (part.type !== "literal") {
