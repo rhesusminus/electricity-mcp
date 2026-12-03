@@ -100,6 +100,8 @@ pnpm test:live   # Live stdio E2E tests against dashboard.elering.ee
 pnpm build       # Compile TypeScript to dist/
 ```
 
+`pnpm install` sets up a husky pre-commit hook that runs `biome check --write` on staged files through lint-staged. Formatting and safe fixes are applied to the commit automatically, and remaining lint errors block it.
+
 ## Add to Claude Code
 
 After building, register the server with Claude Code using the absolute path to `dist/index.js`:
