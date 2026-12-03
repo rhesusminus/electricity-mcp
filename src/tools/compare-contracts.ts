@@ -177,17 +177,21 @@ function selectRowsInRange(
   return selected;
 }
 
+const SHORT_PERIOD_WARNING_DAYS = 360;
+
 function collectWarnings(
   rowsInRange: readonly ConsumptionRow[],
   rangeStartMs: number,
   rangeEndMs: number,
+  periodDays: number,
+  hasCurrentContract: boolean,
 ): string[] {
   const warnings: string[] = [];
   const gaps = findConsumptionGaps(rowsInRange, rangeStartMs, rangeEndMs);
   if (gaps.length > 0) {
     const missingMinutes = gaps.reduce((sum, gap) => sum + gap.durationMinutes, 0);
     warnings.push(
-      `Consumption data has ${String(gaps.length)} gap(s) inside the selected range (${String(missingMinutes)} minutes total); missing intervals were priced as zero use (0 kWh).`,
+      `Consumption data has ${String(gaps.length)} gap(s) inside the selected range (${String(missingMinutes)} minutes total); missing intervals were priced as zero use (0 kWh). Monthly fees still count for the whole range, so effective c/kWh is overstated.`,
     );
   }
 
@@ -197,6 +201,14 @@ function collectWarnings(
       `${String(nonOkCount)} consumption interval(s) in the selected range have non-OK reading quality.`,
     );
   }
+
+  if (hasCurrentContract && periodDays < SHORT_PERIOD_WARNING_DAYS) {
+    const roundedDays = roundTo(periodDays, 3);
+    warnings.push(
+      `Yearly equivalents scale a ${String(roundedDays)}-day period linearly to 365 days; seasonal use and prices make them a rough guide only.`,
+    );
+  }
+
   return warnings;
 }
 
@@ -248,7 +260,7 @@ function formatComparisonText(output: CompareContractsOutput): string {
         ? `${contract.effectiveCentsPerKwh.toFixed(3)} c/kWh`
         : "n/a";
     let diffText = "";
-    if (contract.differenceVsCurrentEur !== undefined) {
+    if (!contract.isCurrent && contract.differenceVsCurrentEur !== undefined) {
       const yearlyDiff = contract.yearlyDifferenceVsCurrentEur;
       const yearlyNote =
         yearlyDiff !== undefined ? ` (${formatSignedEur(yearlyDiff)}/yr equiv.)` : "";
@@ -305,7 +317,6 @@ async function handleCompareContracts(
   const rangeStartMs = range.start.getTime();
   const rangeEndMs = range.end.getTime();
   const rowsInRange = selectRowsInRange(loaded.rows, rangeStartMs, rangeEndMs);
-  const warnings = collectWarnings(rowsInRange, rangeStartMs, rangeEndMs);
 
   const eleringSlots = hasSpotContract(args.contracts)
     ? await fetchMonthlyFiSpotSlots(deps, range)
@@ -319,6 +330,15 @@ async function handleCompareContracts(
     eleringSlots,
     quotedAt: getNow(),
   });
+
+  const hasCurrentContract = args.contracts.some((contract) => contract.isCurrent === true);
+  const warnings = collectWarnings(
+    rowsInRange,
+    rangeStartMs,
+    rangeEndMs,
+    pricing.periodDays,
+    hasCurrentContract,
+  );
 
   const structuredContent = buildStructuredOutput(range, pricing, warnings);
   return {

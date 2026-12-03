@@ -101,7 +101,9 @@ describe("compare_contracts tool", () => {
       const parsed = compareContractsOutputSchema.parse(result.structuredContent);
       expect(parsed.totalKwh).toBe(25);
       expect(parsed.consumptionWeightedSpotCentsPerKwh).not.toBeNull();
-      expect(parsed.warnings).toEqual([]);
+      expect(parsed.warnings).toEqual([
+        `Yearly equivalents scale a ${String(parsed.period.days)}-day period linearly to 365 days; seasonal use and prices make them a rough guide only.`,
+      ]);
       expect(parsed.contracts.map((c) => c.name)).toEqual([
         "Cheap spot",
         "Mid fixed",
@@ -112,6 +114,9 @@ describe("compare_contracts tool", () => {
       expect(parsed.contracts[2]?.differenceVsCurrentEur).toBe(0);
 
       const text = extractFirstText(result.content);
+      const currentLine = text.split("\n").find((line) => line.includes("[current]"));
+      expect(currentLine).toBeDefined();
+      expect(currentLine).not.toContain("vs current");
       expect(text).toContain("/yr equiv.");
       expect(text).toContain("Distribution network fees and electricity tax are excluded");
       expect(text).not.toContain(FAKE_MPID);
@@ -254,7 +259,52 @@ describe("compare_contracts tool", () => {
       const parsed = compareContractsOutputSchema.parse(result.structuredContent);
       expect(parsed.warnings).toHaveLength(1);
       expect(parsed.warnings[0]).toContain("1 gap(s)");
-      expect(parsed.warnings[0]).toContain("priced as zero use");
+      expect(parsed.warnings[0]).toContain(
+        "priced as zero use (0 kWh). Monthly fees still count for the whole range, so effective c/kWh is overstated.",
+      );
+    } finally {
+      await close();
+    }
+  });
+
+  it("omits yearly-equivalent warning when period is at least 360 days", async () => {
+    const fullYearFile = join(tempDir, "full-year.csv");
+    await writeFile(
+      fullYearFile,
+      [
+        DATAHUB_CSV_HEADER,
+        `${FAKE_MPID};8716867000030;PT1H;kWh;BN01;2024-12-31T22:00:00Z;1,000000;OK`,
+        `${FAKE_MPID};8716867000030;PT1H;kWh;BN01;2025-12-31T21:00:00Z;1,000000;OK`,
+      ].join("\n"),
+      "utf8",
+    );
+
+    const { client, close } = await connectInMemory({
+      getCurrentPrice: vi.fn(),
+      getPrices: vi.fn(),
+    });
+    try {
+      const result = await client.callTool({
+        name: "compare_contracts",
+        arguments: {
+          files: [fullYearFile],
+          contracts: [
+            {
+              type: "fixed",
+              name: "Current fixed",
+              priceCentsPerKwh: 8,
+              monthlyFeeEur: 3,
+              isCurrent: true,
+            },
+            { type: "fixed", name: "Alt fixed", priceCentsPerKwh: 9, monthlyFeeEur: 2 },
+          ],
+        },
+      });
+
+      assertToolSuccess(result);
+      const parsed = compareContractsOutputSchema.parse(result.structuredContent);
+      expect(parsed.period.days).toBeGreaterThanOrEqual(360);
+      expect(parsed.warnings.some((w) => w.includes("Yearly equivalents"))).toBe(false);
     } finally {
       await close();
     }

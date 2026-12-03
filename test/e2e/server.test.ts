@@ -196,7 +196,9 @@ describe("MCP server stdio e2e", () => {
     expect(parsed.contracts).toHaveLength(2);
     expect(parsed.contracts[0]?.months.map((m) => m.month)).toEqual(["2025-09", "2025-10"]);
     expect(parsed.contracts.every((c) => c.differenceVsCurrentEur !== undefined)).toBe(true);
-    expect(parsed.warnings).toHaveLength(1);
+    expect(parsed.warnings).toHaveLength(2);
+    expect(parsed.warnings.some((w) => w.includes("effective c/kWh is overstated"))).toBe(true);
+    expect(parsed.warnings.some((w) => w.includes("Yearly equivalents scale"))).toBe(true);
     expect(extractFirstText(result.content)).not.toContain("643000000000000000");
   });
 
