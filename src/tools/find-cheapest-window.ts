@@ -2,11 +2,10 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
+  ELERING_15M_SWITCH_TIMESTAMP_SECONDS,
   SLOT_DURATION_MINUTES,
   SLOT_DURATION_MS,
   alignToPriceSlotStartMs,
-  eleringSlotDurationMs,
-  eleringSlotEndMs,
 } from "../elering/slots.js";
 import {
   MAX_WINDOW_MINUTES,
@@ -200,17 +199,14 @@ async function handleFindCheapestWindow(
   const rangeEndMs = range.end.getTime();
   const fetchStart = new Date(alignToPriceSlotStartMs(rangeStartMs));
   const rawSlots = await deps.eleringClient.getPrices(fetchStart, toInclusiveApiEnd(range.end));
-  const includedHourlySlots = rawSlots.some(
-    (slot) =>
-      slot.timestamp * 1000 < rangeEndMs &&
-      eleringSlotEndMs(slot) > rangeStartMs &&
-      eleringSlotDurationMs(slot.timestamp) > SLOT_DURATION_MS,
-  );
   const rangeSlots = filterSlotsInRange(
     toQuarterHourSlots(rawSlots),
     range.start,
     range.end,
   ).filter((slot) => slot.timestamp * 1000 + SLOT_DURATION_MS <= rangeEndMs);
+  const includedHourlySlots = rangeSlots.some(
+    (slot) => slot.timestamp < ELERING_15M_SWITCH_TIMESTAMP_SECONDS,
+  );
   const match = findCheapestQuarterHourWindow(rangeSlots, args.durationMinutes);
 
   if (match === null) {

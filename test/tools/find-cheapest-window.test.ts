@@ -211,7 +211,7 @@ describe("find_cheapest_window tool", () => {
     }
   });
 
-  it("clips pre-2025-10-01 hourly slots to [start, end) so the window never exceeds end (12:30Z)", async () => {
+  it("splits pre-2025-10-01 hourly slots before filtering so a 12:30Z end is respected", async () => {
     const allHourlySlots: EleringSlot[] = [
       { timestamp: Date.parse("2025-09-10T10:00:00.000Z") / 1000, price: 50 },
       { timestamp: Date.parse("2025-09-10T11:00:00.000Z") / 1000, price: 40 },
@@ -288,6 +288,86 @@ describe("find_cheapest_window tool", () => {
       expect(extractFirstText(result.content)).toContain(
         "Prices before 2025-10-01 are hourly; each hour's price applies to its four 15-minute slots.",
       );
+    } finally {
+      await close();
+    }
+  });
+
+  it("drops slots that end past a non-quarter-hour search end", async () => {
+    const slots: EleringSlot[] = [
+      { timestamp: Date.parse("2026-11-10T11:30:00.000Z") / 1000, price: 10 },
+      { timestamp: Date.parse("2026-11-10T11:45:00.000Z") / 1000, price: 50 },
+      { timestamp: Date.parse("2026-11-10T12:00:00.000Z") / 1000, price: 5 },
+    ];
+    const getPrices = vi.fn(async (start: Date, end: Date): Promise<EleringSlot[]> =>
+      Promise.resolve(
+        slots.filter(
+          (slot) =>
+            slot.timestamp * 1000 >= start.getTime() && slot.timestamp * 1000 <= end.getTime(),
+        ),
+      ),
+    );
+    const { client, close } = await connectInMemory({
+      getCurrentPrice: vi.fn(),
+      getPrices,
+    });
+    try {
+      const searchEnd = "2026-11-10T12:10:00.000Z";
+      const result = await client.callTool({
+        name: "find_cheapest_window",
+        arguments: {
+          durationMinutes: 15,
+          start: "2026-11-10T11:40:00.000Z",
+          end: searchEnd,
+        },
+      });
+
+      assertToolSuccess(result);
+      const parsed = findCheapestWindowOutputSchema.parse(result.structuredContent);
+      expect(parsed.found).toBe(true);
+      expect(parsed.windowStart).toBe("2026-11-10T11:45:00.000Z");
+      expect(parsed.windowEnd).toBe("2026-11-10T12:00:00.000Z");
+      expect(Date.parse(parsed.windowEnd ?? "")).toBeLessThanOrEqual(Date.parse(searchEnd));
+      expect(parsed.averageEurPerMwh).toBe(50);
+    } finally {
+      await close();
+    }
+  });
+
+  it("omits the hourly-prices note when every quarter of an overlapping pre-switch hour is filtered out", async () => {
+    const slots: EleringSlot[] = [
+      { timestamp: Date.parse("2025-09-30T21:00:00.000Z") / 1000, price: 10 },
+      { timestamp: Date.parse("2025-09-30T22:00:00.000Z") / 1000, price: 30 },
+      { timestamp: Date.parse("2025-09-30T22:15:00.000Z") / 1000, price: 40 },
+    ];
+    const getPrices = vi.fn(async (start: Date, end: Date): Promise<EleringSlot[]> =>
+      Promise.resolve(
+        slots.filter(
+          (slot) =>
+            slot.timestamp * 1000 >= start.getTime() && slot.timestamp * 1000 <= end.getTime(),
+        ),
+      ),
+    );
+    const { client, close } = await connectInMemory({
+      getCurrentPrice: vi.fn(),
+      getPrices,
+    });
+    try {
+      const result = await client.callTool({
+        name: "find_cheapest_window",
+        arguments: {
+          durationMinutes: 30,
+          start: "2025-09-30T21:50:00.000Z",
+          end: "2025-09-30T23:00:00.000Z",
+        },
+      });
+
+      assertToolSuccess(result);
+      const parsed = findCheapestWindowOutputSchema.parse(result.structuredContent);
+      expect(parsed.found).toBe(true);
+      expect(parsed.windowStart).toBe("2025-09-30T22:00:00.000Z");
+      expect(parsed.windowEnd).toBe("2025-09-30T22:30:00.000Z");
+      expect(extractFirstText(result.content)).not.toContain("Prices before 2025-10-01 are hourly");
     } finally {
       await close();
     }
