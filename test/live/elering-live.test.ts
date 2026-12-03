@@ -22,28 +22,27 @@ describe("MCP server live tests against dashboard.elering.ee", () => {
     await mcp.close();
   });
 
-  it("fetches get_current_price for EE with valid output shape", async () => {
+  it("fetches get_current_price for FI with valid output shape", async () => {
     const result = await mcp.client.callTool({
       name: "get_current_price",
-      arguments: { area: "EE" },
+      arguments: {},
     });
 
     assertToolSuccess(result);
     const parsed = getCurrentPriceOutputSchema.parse(result.structuredContent);
-    expect(parsed.area).toBe("EE");
-    expect(parsed.timeZone).toBe("Europe/Tallinn");
+    expect(parsed.timeZone).toBe("Europe/Helsinki");
     expect(Date.parse(parsed.slotEnd) - Date.parse(parsed.start)).toBe(15 * 60 * 1000);
   });
 
-  it("fetches get_prices for EE with valid output shape", async () => {
+  it("fetches get_prices for FI with valid output shape", async () => {
     const result = await mcp.client.callTool({
       name: "get_prices",
-      arguments: { area: "EE" },
+      arguments: {},
     });
 
     assertToolSuccess(result);
     const parsed = getPricesOutputSchema.parse(result.structuredContent);
-    expect(parsed.area).toBe("EE");
+    expect(parsed.timeZone).toBe("Europe/Helsinki");
     expect(parsed.slots.length).toBeGreaterThan(0);
     expect(parsed.summary.count).toBe(parsed.slots.length);
   });
@@ -51,12 +50,11 @@ describe("MCP server live tests against dashboard.elering.ee", () => {
   it("fetches find_cheapest_window for FI with valid output shape", async () => {
     const result = await mcp.client.callTool({
       name: "find_cheapest_window",
-      arguments: { area: "FI", durationMinutes: 120 },
+      arguments: { durationMinutes: 120 },
     });
 
     assertToolSuccess(result);
     const parsed = findCheapestWindowOutputSchema.parse(result.structuredContent);
-    expect(parsed.area).toBe("FI");
     expect(parsed.timeZone).toBe("Europe/Helsinki");
     if (parsed.found) {
       expect(parsed.slots).toHaveLength(8);
@@ -115,10 +113,7 @@ describe("MCP server live tests against dashboard.elering.ee", () => {
 
       const first = await client.getPrices(start, end);
       expect(fetchCount).toBe(1);
-      expect(first.ee).toHaveLength(96);
-      expect(first.fi).toHaveLength(96);
-      expect(first.lv).toHaveLength(96);
-      expect(first.lt).toHaveLength(96);
+      expect(first).toHaveLength(96);
 
       const second = await client.getPrices(start, end);
       expect(fetchCount).toBe(1);

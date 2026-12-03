@@ -48,6 +48,7 @@ describe("MCP server stdio e2e", () => {
         expect(tool.description).toContain("excludes VAT");
       }
       expect(tool.inputSchema.type).toBe("object");
+      expect(tool.inputSchema.properties).not.toHaveProperty("area");
       expect(tool.outputSchema?.type).toBe("object");
     }
   });
@@ -55,13 +56,12 @@ describe("MCP server stdio e2e", () => {
   it("executes get_current_price over stdio against the fake Elering server", async () => {
     const result = await mcp.client.callTool({
       name: "get_current_price",
-      arguments: { area: "EE" },
+      arguments: {},
     });
 
     assertToolSuccess(result);
     const parsed = getCurrentPriceOutputSchema.parse(result.structuredContent);
-    expect(parsed.area).toBe("EE");
-    expect(parsed.timeZone).toBe("Europe/Tallinn");
+    expect(parsed.timeZone).toBe("Europe/Helsinki");
     expect(Date.parse(parsed.slotEnd) - Date.parse(parsed.start)).toBe(15 * 60 * 1000);
   });
 
@@ -69,7 +69,6 @@ describe("MCP server stdio e2e", () => {
     const result = await mcp.client.callTool({
       name: "get_prices",
       arguments: {
-        area: "EE",
         start: "2026-11-28T00:00:00+02:00",
         end: "2026-11-29T00:00:00+02:00",
       },
@@ -77,6 +76,7 @@ describe("MCP server stdio e2e", () => {
 
     assertToolSuccess(result);
     const parsed = getPricesOutputSchema.parse(result.structuredContent);
+    expect(parsed.timeZone).toBe("Europe/Helsinki");
     expect(parsed.slots).toHaveLength(96);
     expect(parsed.summary.count).toBe(96);
     expect(parsed.summary.expectedCount).toBe(96);
@@ -87,7 +87,6 @@ describe("MCP server stdio e2e", () => {
     const result = await mcp.client.callTool({
       name: "find_cheapest_window",
       arguments: {
-        area: "FI",
         durationMinutes: 120,
         start: "2026-11-28T00:00:00+02:00",
         end: "2026-11-29T00:00:00+02:00",
@@ -97,11 +96,47 @@ describe("MCP server stdio e2e", () => {
     assertToolSuccess(result);
     const parsed = findCheapestWindowOutputSchema.parse(result.structuredContent);
     expect(parsed.found).toBe(true);
-    expect(parsed.area).toBe("FI");
     expect(parsed.timeZone).toBe("Europe/Helsinki");
     expect(parsed.slots).toHaveLength(8);
     expect(parsed.windowStart).not.toBeNull();
     expect(parsed.windowEnd).not.toBeNull();
+  });
+
+  it("handles pre-2025-10-01 hourly prices in get_prices and find_cheapest_window", async () => {
+    const pricesResult = await mcp.client.callTool({
+      name: "get_prices",
+      arguments: {
+        start: "2025-09-10T00:00:00+03:00",
+        end: "2025-09-11T00:00:00+03:00",
+      },
+    });
+    assertToolSuccess(pricesResult);
+    const parsedPrices = getPricesOutputSchema.parse(pricesResult.structuredContent);
+    expect(parsedPrices.slots).toHaveLength(24);
+    expect(parsedPrices.slots.every((slot) => slot.durationMinutes === 60)).toBe(true);
+    expect(parsedPrices.summary.count).toBe(24);
+    expect(parsedPrices.summary.expectedCount).toBe(24);
+    expect(parsedPrices.summary.complete).toBe(true);
+    expect(extractFirstText(pricesResult.content)).toContain(
+      "Published coverage: 2025-09-10 00:00 to 2025-09-11 00:00 (Europe/Helsinki).",
+    );
+
+    const windowResult = await mcp.client.callTool({
+      name: "find_cheapest_window",
+      arguments: {
+        durationMinutes: 180,
+        start: "2025-09-10T00:00:00+03:00",
+        end: "2025-09-11T00:00:00+03:00",
+      },
+    });
+    assertToolSuccess(windowResult);
+    const parsedWindow = findCheapestWindowOutputSchema.parse(windowResult.structuredContent);
+    expect(parsedWindow.found).toBe(true);
+    expect(parsedWindow.slots).toHaveLength(12);
+    expect(parsedWindow.slots.every((slot) => slot.durationMinutes === 15)).toBe(true);
+    expect(extractFirstText(windowResult.content)).toContain(
+      "Prices before 2025-10-01 are hourly; each hour's price applies to its four 15-minute slots.",
+    );
   });
 
   it("executes summarize_consumption over stdio against local CSV fixtures", async () => {
@@ -161,7 +196,9 @@ describe("MCP server stdio e2e", () => {
     expect(parsed.contracts).toHaveLength(2);
     expect(parsed.contracts[0]?.months.map((m) => m.month)).toEqual(["2025-09", "2025-10"]);
     expect(parsed.contracts.every((c) => c.differenceVsCurrentEur !== undefined)).toBe(true);
-    expect(parsed.warnings).toHaveLength(1);
+    expect(parsed.warnings).toHaveLength(2);
+    expect(parsed.warnings.some((w) => w.includes("effective c/kWh is overstated"))).toBe(true);
+    expect(parsed.warnings.some((w) => w.includes("Yearly equivalents scale"))).toBe(true);
     expect(extractFirstText(result.content)).not.toContain("643000000000000000");
   });
 
@@ -174,7 +211,6 @@ describe("MCP server stdio e2e", () => {
       const result = await errorMcp.client.callTool({
         name: "get_prices",
         arguments: {
-          area: "EE",
           start: "2026-11-28T00:00:00+02:00",
           end: "2026-11-29T00:00:00+02:00",
         },
@@ -193,7 +229,6 @@ describe("MCP server stdio e2e", () => {
     let firstMcp: SpawnedMcpClient | undefined;
     let secondMcp: SpawnedMcpClient | undefined;
     const args = {
-      area: "EE",
       start: "2025-10-15T00:00:00Z",
       end: "2025-10-16T00:00:00Z",
     };

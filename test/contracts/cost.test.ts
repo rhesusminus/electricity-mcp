@@ -2,14 +2,16 @@ import { describe, expect, it } from "vitest";
 import type { ConsumptionRow } from "../../src/consumption/datahub-csv.js";
 import { BacktestInputError } from "../../src/contracts/errors.js";
 import {
-  alignToPriceSlotStartMs,
   computeMonthDaysCovered,
   priceContracts,
   rankWithDifferences,
   type EvaluatedContract,
 } from "../../src/contracts/cost.js";
 import type { EleringSlot } from "../../src/elering/schemas.js";
-import { ELERING_15M_SWITCH_TIMESTAMP_SECONDS } from "../../src/elering/slots.js";
+import {
+  ELERING_15M_SWITCH_TIMESTAMP_SECONDS,
+  alignToPriceSlotStartMs,
+} from "../../src/elering/slots.js";
 import { getLocalMonthStart, listLocalMonths } from "../../src/prices/range.js";
 
 function makeRow(isoStart: string, resolution: "PT15M" | "PT1H", kwh: number): ConsumptionRow {
@@ -32,6 +34,8 @@ function makeSlot(isoStart: string, eurPerMwh: number): EleringSlot {
   };
 }
 
+const QUOTED_AT_255 = new Date("2025-11-01T00:00:00Z");
+
 describe("priceContracts", () => {
   it("rejects intervals outside the requested range on either side", () => {
     const contracts = [
@@ -41,7 +45,13 @@ describe("priceContracts", () => {
     const rangeEnd = new Date("2025-09-16T00:00:00Z");
     for (const iso of ["2025-09-14T23:45:00Z", "2025-09-16T00:00:00Z"]) {
       expect(() =>
-        priceContracts({ intervals: [makeRow(iso, "PT15M", 1)], rangeStart, rangeEnd, contracts }),
+        priceContracts({
+          intervals: [makeRow(iso, "PT15M", 1)],
+          rangeStart,
+          rangeEnd,
+          contracts,
+          quotedAt: QUOTED_AT_255,
+        }),
       ).toThrow("falls outside the requested range");
     }
   });
@@ -67,6 +77,7 @@ describe("priceContracts", () => {
       rangeEnd: end,
       eleringSlots,
       contracts: [{ type: "spot", name: "Spot", marginCentsPerKwh: 0.45, monthlyFeeEur: 0 }],
+      quotedAt: QUOTED_AT_255,
     });
 
     expect(result.totalKwh).toBe(10);
@@ -103,6 +114,7 @@ describe("priceContracts", () => {
       rangeEnd: end,
       eleringSlots,
       contracts: [{ type: "spot", name: "Spot", marginCentsPerKwh: 0, monthlyFeeEur: 0 }],
+      quotedAt: QUOTED_AT_255,
     });
 
     expect(result.consumptionWeightedSpotCentsPerKwh).toBe(12.55);
@@ -124,6 +136,7 @@ describe("priceContracts", () => {
       rangeEnd: end,
       eleringSlots: [makeSlot("2025-10-15T00:00:00Z", -100)],
       contracts: [{ type: "spot", name: "Spot", marginCentsPerKwh: 0.55, monthlyFeeEur: 0 }],
+      quotedAt: QUOTED_AT_255,
     });
 
     expect(result.consumptionWeightedSpotCentsPerKwh).toBe(-12.55);
@@ -131,6 +144,45 @@ describe("priceContracts", () => {
       energyEur: -1.2,
       totalEur: -1.2,
       effectiveCentsPerKwh: -12,
+    });
+  });
+
+  it("re-bases fixed prices, margins, and monthly fees to historical VAT in January 2023 (10%)", () => {
+    // Full January 2023 (31 days, temporary 10% electricity VAT)
+    const janStart = getLocalMonthStart(2023, 1, "Europe/Helsinki");
+    const febStart = getLocalMonthStart(2023, 2, "Europe/Helsinki");
+    // 100 kWh consumed in Jan 2023
+    const intervals: ConsumptionRow[] = [makeRow("2023-01-15T10:00:00Z", "PT1H", 100)];
+    // Spot 50 EUR/MWh = 5.0 c/kWh ex-VAT
+    const eleringSlots: EleringSlot[] = [makeSlot("2023-01-15T10:00:00Z", 50)];
+
+    const result = priceContracts({
+      intervals,
+      rangeStart: janStart,
+      rangeEnd: febStart,
+      eleringSlots,
+      contracts: [
+        { type: "fixed", name: "Fixed 10c", priceCentsPerKwh: 10, monthlyFeeEur: 5 },
+        { type: "spot", name: "Spot 0.5c", marginCentsPerKwh: 0.5, monthlyFeeEur: 5 },
+      ],
+      quotedAt: QUOTED_AT_255,
+    });
+
+    const fixed = result.contracts.find((c) => c.name === "Fixed 10c");
+    const spot = result.contracts.find((c) => c.name === "Spot 0.5c");
+    // Fixed energy: 100 kWh * (10 / 1.255 * 1.10) c/kWh = 876.494... c = 8.76 EUR
+    // Fixed fee: 5 / 1.255 * 1.10 = 4.3824... = 4.38 EUR
+    expect(fixed).toMatchObject({
+      energyEur: 8.76,
+      monthlyFeesEur: 4.38,
+      totalEur: 13.15,
+    });
+    // Spot energy: 100 kWh * (5 + 0.5 / 1.255) * 1.10 c/kWh = 593.8247... c = 5.94 EUR
+    // Spot fee: 4.38 EUR -> total = 10.3207... = 10.32 EUR
+    expect(spot).toMatchObject({
+      energyEur: 5.94,
+      monthlyFeesEur: 4.38,
+      totalEur: 10.32,
     });
   });
 
@@ -167,6 +219,7 @@ describe("priceContracts", () => {
       rangeStart: marStart,
       rangeEnd: apr16Start,
       contracts: [{ type: "fixed", name: "Fixed", priceCentsPerKwh: 10, monthlyFeeEur: 6 }],
+      quotedAt: QUOTED_AT_255,
     });
 
     // March fee: 6.00 * 31/31 = 6.00; April fee: 6.00 * 15/30 = 3.00 -> total fees = 9.00 EUR
@@ -200,6 +253,7 @@ describe("priceContracts", () => {
         rangeEnd: end,
         eleringSlots,
         contracts: [{ type: "spot", name: "Spot", marginCentsPerKwh: 0.5, monthlyFeeEur: 4 }],
+        quotedAt: QUOTED_AT_255,
       }),
     ).toThrow(BacktestInputError);
     expect(() =>
@@ -209,6 +263,7 @@ describe("priceContracts", () => {
         rangeEnd: end,
         eleringSlots,
         contracts: [{ type: "spot", name: "Spot", marginCentsPerKwh: 0.5, monthlyFeeEur: 4 }],
+        quotedAt: QUOTED_AT_255,
       }),
     ).toThrow("2025-10-15T10:00:00.000Z");
   });
@@ -256,6 +311,7 @@ describe("priceContracts", () => {
           isCurrent: true,
         },
       ],
+      quotedAt: QUOTED_AT_255,
     });
 
     expect(result.totalKwh).toBe(48);
@@ -319,6 +375,7 @@ describe("priceContracts", () => {
           { type: "fixed", name: "Same", priceCentsPerKwh: 8, monthlyFeeEur: 4 },
           { type: "fixed", name: "Same", priceCentsPerKwh: 9, monthlyFeeEur: 3 },
         ],
+        quotedAt: QUOTED_AT_255,
       }),
     ).toThrow(BacktestInputError);
 
@@ -331,6 +388,7 @@ describe("priceContracts", () => {
           { type: "fixed", name: "A", priceCentsPerKwh: 8, monthlyFeeEur: 4, isCurrent: true },
           { type: "fixed", name: "B", priceCentsPerKwh: 9, monthlyFeeEur: 3, isCurrent: true },
         ],
+        quotedAt: QUOTED_AT_255,
       }),
     ).toThrow(BacktestInputError);
   });

@@ -2,14 +2,6 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
-  AREA_NAMES,
-  AREA_RESPONSE_KEYS,
-  AREA_TIMEZONES,
-  DEFAULT_AREA,
-  areaSchema,
-} from "../prices/areas.js";
-import {
-  SLOT_DURATION_MS,
   formatAveragePricePoint,
   formatLocalDateTime,
   formatPricePoint,
@@ -27,26 +19,22 @@ import {
   resolveTimeRange,
   toInclusiveApiEnd,
 } from "../prices/range.js";
+import { HELSINKI_TZ } from "../prices/timezone.js";
 import type { ServerDeps } from "../server.js";
 import { toToolErrorResult } from "./errors.js";
 
 const getPricesInputSchema = {
-  area: areaSchema
-    .default(DEFAULT_AREA)
-    .describe(
-      "Nord Pool bidding area: EE (Estonia), FI (Finland), LV (Latvia), or LT (Lithuania). Defaults to EE.",
-    ),
   start: z
     .string()
     .optional()
     .describe(
-      'Range start as ISO-8601 date-time with timezone offset (e.g. "2026-11-28T00:00:00+02:00"). Defaults to start of today in the area timezone.',
+      'Range start as ISO-8601 date-time with timezone offset (e.g. "2026-11-28T00:00:00+02:00"). Defaults to start of today in Europe/Helsinki time.',
     ),
   end: z
     .string()
     .optional()
     .describe(
-      'Exclusive range end as ISO-8601 date-time with timezone offset (e.g. "2026-11-29T00:00:00+02:00"). Defaults to end of tomorrow in the area timezone. Maximum span is 7 days.',
+      'Exclusive range end as ISO-8601 date-time with timezone offset (e.g. "2026-11-29T00:00:00+02:00"). Defaults to end of tomorrow in Europe/Helsinki time. Maximum span is 7 days.',
     ),
 };
 
@@ -60,7 +48,6 @@ const pricesSummarySchema = z.object({
 });
 
 export const getPricesOutputSchema = z.object({
-  area: areaSchema,
   timeZone: z.string(),
   start: z.string(),
   end: z.string(),
@@ -106,10 +93,9 @@ function buildSummary(
 }
 
 function formatPricesText(output: GetPricesOutput, now: Date): string {
-  const areaName = AREA_NAMES[output.area];
   const { summary, slots } = output;
   const lines: string[] = [
-    `Electricity prices in ${areaName} (${output.area}) for ${output.startLocal} to ${output.endLocal} (${output.timeZone}):`,
+    `Electricity prices in Finland (FI) for ${output.startLocal} to ${output.endLocal} (${output.timeZone}):`,
   ];
 
   if (summary.min === null || summary.max === null || summary.average === null) {
@@ -124,7 +110,7 @@ function formatPricesText(output: GetPricesOutput, now: Date): string {
     );
     if (first !== undefined && last !== undefined) {
       const coveredEnd = formatLocalDateTime(
-        new Date(Date.parse(last.start) + SLOT_DURATION_MS),
+        new Date(Date.parse(last.start) + last.durationMinutes * 60_000),
         output.timeZone,
       );
       lines.push(`Published coverage: ${first.startLocal} to ${coveredEnd} (${output.timeZone}).`);
@@ -139,7 +125,7 @@ function formatPricesText(output: GetPricesOutput, now: Date): string {
       ? " Tomorrow's day-ahead prices may not be published yet (normally published around 13:00 CET)."
       : "";
     lines.push(
-      `Incomplete data: ${String(missing)} of ${String(summary.expectedCount)} expected 15-minute slots are missing.${tomorrowHint}`,
+      `Incomplete data: ${String(missing)} of ${String(summary.expectedCount)} expected price slots are missing.${tomorrowHint}`,
     );
   }
 
@@ -157,7 +143,7 @@ export function registerGetPrices(server: McpServer, deps: ServerDeps): void {
     {
       title: "Get electricity prices for a time range",
       description:
-        "Get 15-minute Nord Pool day-ahead electricity prices and summary statistics (min, max, average, completeness) for a Baltic or Finnish bidding area (EE, FI, LV, LT; default EE) over a time range up to 7 days. Defaults to start of today through end of tomorrow in the area's local timezone. Reports raw exchange prices only; excludes VAT, network fees, and retailer margin.",
+        "Get Nord Pool day-ahead electricity price slots (15-minute, or hourly before 2025-10-01) and summary statistics (min, max, average, completeness) for Finland (FI) over a time range up to 7 days. Defaults to start of today through end of tomorrow in Europe/Helsinki time. Reports raw exchange prices only; excludes VAT, network fees, and retailer margin.",
       inputSchema: getPricesInputSchema,
       outputSchema: getPricesOutputSchema,
       annotations: {
@@ -166,10 +152,10 @@ export function registerGetPrices(server: McpServer, deps: ServerDeps): void {
         openWorldHint: true,
       },
     },
-    async ({ area, start, end }): Promise<CallToolResult> => {
+    async ({ start, end }): Promise<CallToolResult> => {
       try {
         const now = getNow();
-        const defaults = getDefaultPricesRange(now, area);
+        const defaults = getDefaultPricesRange(now);
         const range = resolveTimeRange({
           start,
           end,
@@ -177,24 +163,21 @@ export function registerGetPrices(server: McpServer, deps: ServerDeps): void {
           defaultEnd: defaults.end,
         });
 
-        const pricesByArea = await deps.eleringClient.getPrices(
+        const rawSlots = await deps.eleringClient.getPrices(
           range.start,
           toInclusiveApiEnd(range.end),
         );
-        const rawAreaSlots = pricesByArea[AREA_RESPONSE_KEYS[area]];
-        const filteredSlots = filterSlotsInRange(rawAreaSlots, range.start, range.end);
-        const slots = filteredSlots.map((slot) => formatPriceSlot(slot, area));
+        const filteredSlots = filterSlotsInRange(rawSlots, range.start, range.end);
+        const slots = filteredSlots.map((slot) => formatPriceSlot(slot));
         const expectedCount = countExpectedSlots(range.start, range.end);
         const summary = buildSummary(slots, expectedCount);
-        const timeZone = AREA_TIMEZONES[area];
 
         const structuredContent: GetPricesOutput = {
-          area,
-          timeZone,
+          timeZone: HELSINKI_TZ,
           start: range.start.toISOString(),
           end: range.end.toISOString(),
-          startLocal: formatLocalDateTime(range.start, timeZone),
-          endLocal: formatLocalDateTime(range.end, timeZone),
+          startLocal: formatLocalDateTime(range.start, HELSINKI_TZ),
+          endLocal: formatLocalDateTime(range.end, HELSINKI_TZ),
           slots,
           summary,
         };

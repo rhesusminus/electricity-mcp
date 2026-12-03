@@ -3,28 +3,24 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { z } from "zod";
-import { AREAS, AREA_RESPONSE_KEYS, type Area, type LowercaseArea } from "../prices/areas.js";
 import { filterSlotsInRange } from "../prices/range.js";
 import type { EleringClient } from "./client.js";
-import {
-  eleringPricesByAreaSchema,
-  type EleringPricesByArea,
-  type EleringSlot,
-} from "./schemas.js";
-import { eleringSlotDurationMs } from "./slots.js";
+import { eleringSlotSchema, type EleringSlot } from "./schemas.js";
+import { listExpectedSlotStartsMs } from "./slots.js";
+import { writeStderrWarning } from "./stderr.js";
 
-const CACHE_VERSION = 1;
+const CACHE_VERSION = 2;
 const CACHE_SUBDIR = "prices";
 const CACHE_APP_DIR = "electricity-mcp";
 const DAY_MS = 24 * 60 * 60 * 1000;
-const MAX_FETCH_RUN_DAYS = 31;
-
-const AREA_KEYS: readonly LowercaseArea[] = AREAS.map((area) => AREA_RESPONSE_KEYS[area]);
+// A Helsinki calendar month spans 30-31 local days and touches up to 32 UTC days
+// (due to the UTC+2/+3 offset), so 32 lets a cold month fetch in one request.
+const MAX_FETCH_RUN_DAYS = 32;
 
 const cacheFileSchema = z.object({
   version: z.literal(CACHE_VERSION),
   day: z.string(),
-  data: eleringPricesByAreaSchema,
+  slots: z.array(eleringSlotSchema),
 });
 
 interface UtcDay {
@@ -76,55 +72,26 @@ function listUtcDays(startMs: number, endMs: number): UtcDay[] {
   return days;
 }
 
-function expectedDaySlotTimestamps(dayStartMs: number): number[] {
-  const dayEndMs = dayStartMs + DAY_MS;
-  const timestamps: number[] = [];
-  let cursorMs = dayStartMs;
-
-  while (cursorMs < dayEndMs) {
-    const timestampSeconds = Math.floor(cursorMs / 1000);
-    timestamps.push(timestampSeconds);
-    cursorMs += eleringSlotDurationMs(timestampSeconds);
-  }
-  return timestamps;
-}
-
-function isCompleteAreaDay(
-  slots: readonly EleringSlot[],
-  expectedTimestamps: readonly number[],
-): boolean {
-  if (slots.length !== expectedTimestamps.length) {
+function isCompleteDay(slots: readonly EleringSlot[], dayStartMs: number): boolean {
+  const expectedStartsMs = listExpectedSlotStartsMs(dayStartMs, dayStartMs + DAY_MS);
+  if (slots.length !== expectedStartsMs.length) {
     return false;
   }
-  for (let i = 0; i < expectedTimestamps.length; i += 1) {
-    if (slots[i]?.timestamp !== expectedTimestamps[i]) {
+  for (let i = 0; i < expectedStartsMs.length; i += 1) {
+    const slot = slots[i];
+    if (slot === undefined || slot.timestamp * 1000 !== expectedStartsMs[i]) {
       return false;
     }
   }
   return true;
 }
 
-function isCompleteDay(data: EleringPricesByArea, dayStartMs: number): boolean {
-  const expectedTimestamps = expectedDaySlotTimestamps(dayStartMs);
-  return AREA_KEYS.every((key) => isCompleteAreaDay(data[key], expectedTimestamps));
-}
-
-function mapPricesByArea(build: (key: LowercaseArea) => EleringSlot[]): EleringPricesByArea {
-  const result: EleringPricesByArea = { ee: [], fi: [], lv: [], lt: [] };
-  for (const key of AREA_KEYS) {
-    result[key] = build(key);
-  }
-  return result;
-}
-
 function sliceAndSortDay(
-  data: EleringPricesByArea,
+  slots: readonly EleringSlot[],
   startMs: number,
   endMs: number,
-): EleringPricesByArea {
-  const start = new Date(startMs);
-  const end = new Date(endMs);
-  return mapPricesByArea((key) => filterSlotsInRange(data[key], start, end));
+): EleringSlot[] {
+  return filterSlotsInRange(slots, new Date(startMs), new Date(endMs));
 }
 
 function groupMissRuns(missedDays: readonly UtcDay[]): UtcDay[][] {
@@ -143,15 +110,14 @@ function groupMissRuns(missedDays: readonly UtcDay[]): UtcDay[][] {
   return runs;
 }
 
-function mergeAreaSlots(
-  chunks: readonly EleringPricesByArea[],
-  key: LowercaseArea,
+function mergeAndFilterPrices(
+  chunks: readonly (readonly EleringSlot[])[],
   startMs: number,
   endMs: number,
 ): EleringSlot[] {
   const merged: EleringSlot[] = [];
   for (const chunk of chunks) {
-    for (const slot of chunk[key]) {
+    for (const slot of chunk) {
       const slotMs = slot.timestamp * 1000;
       if (slotMs >= startMs && slotMs <= endMs) {
         merged.push(slot);
@@ -162,15 +128,7 @@ function mergeAreaSlots(
   return merged;
 }
 
-function mergeAndFilterPrices(
-  chunks: readonly EleringPricesByArea[],
-  startMs: number,
-  endMs: number,
-): EleringPricesByArea {
-  return mapPricesByArea((key) => mergeAreaSlots(chunks, key, startMs, endMs));
-}
-
-async function readDayCache(pricesDir: string, day: UtcDay): Promise<EleringPricesByArea | null> {
+async function readDayCache(pricesDir: string, day: UtcDay): Promise<EleringSlot[] | null> {
   const filePath = join(pricesDir, `${day.isoDate}.json`);
   let raw: string;
   try {
@@ -192,16 +150,16 @@ async function readDayCache(pricesDir: string, day: UtcDay): Promise<EleringPric
   if (!parsed.success || parsed.data.day !== day.isoDate) {
     return null;
   }
-  if (!isCompleteDay(parsed.data.data, day.startMs)) {
+  if (!isCompleteDay(parsed.data.slots, day.startMs)) {
     return null;
   }
-  return parsed.data.data;
+  return parsed.data.slots;
 }
 
 async function writeDayCache(
   pricesDir: string,
   day: UtcDay,
-  data: EleringPricesByArea,
+  slots: readonly EleringSlot[],
 ): Promise<void> {
   await mkdir(pricesDir, { recursive: true });
   const targetPath = join(pricesDir, `${day.isoDate}.json`);
@@ -209,7 +167,7 @@ async function writeDayCache(
   const payload = JSON.stringify({
     version: CACHE_VERSION,
     day: day.isoDate,
-    data,
+    slots,
   });
 
   try {
@@ -230,7 +188,7 @@ async function fetchAndCacheMissRun(
   pricesDir: string,
   run: readonly UtcDay[],
   reportWriteError: (error: unknown) => void,
-): Promise<EleringPricesByArea[]> {
+): Promise<EleringSlot[][]> {
   const firstDay = run[0];
   const lastDay = run[run.length - 1];
   if (firstDay === undefined || lastDay === undefined) {
@@ -238,14 +196,14 @@ async function fetchAndCacheMissRun(
   }
 
   const fetched = await inner.getPrices(new Date(firstDay.startMs), new Date(lastDay.endMs - 1));
-  const results: EleringPricesByArea[] = [];
+  const results: EleringSlot[][] = [];
 
   for (const day of run) {
-    const dayData = sliceAndSortDay(fetched, day.startMs, day.endMs);
-    results.push(dayData);
-    if (isCompleteDay(dayData, day.startMs)) {
+    const daySlots = sliceAndSortDay(fetched, day.startMs, day.endMs);
+    results.push(daySlots);
+    if (isCompleteDay(daySlots, day.startMs)) {
       try {
-        await writeDayCache(pricesDir, day, dayData);
+        await writeDayCache(pricesDir, day, daySlots);
       } catch (error: unknown) {
         reportWriteError(error);
       }
@@ -266,17 +224,15 @@ export function createCachedEleringClient(
       return;
     }
     writeErrorReported = true;
-    const raw = error instanceof Error ? error.message : String(error);
-    const singleLine = raw.replace(/\s+/g, " ").trim();
-    process.stderr.write(`electricity-mcp: price cache write failed: ${singleLine}\n`);
+    writeStderrWarning("price cache write failed", error);
   };
 
   return {
-    getCurrentPrice(area: Area): Promise<EleringSlot> {
-      return inner.getCurrentPrice(area);
+    getCurrentPrice(): Promise<EleringSlot> {
+      return inner.getCurrentPrice();
     },
 
-    async getPrices(start: Date, end: Date): Promise<EleringPricesByArea> {
+    async getPrices(start: Date, end: Date): Promise<EleringSlot[]> {
       const startMs = start.getTime();
       const endMs = end.getTime();
       if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || startMs > endMs) {
@@ -288,7 +244,7 @@ export function createCachedEleringClient(
       const pastDays = allDays.filter((day) => day.endMs <= nowMs);
       const liveDays = allDays.filter((day) => day.endMs > nowMs);
 
-      const chunks: EleringPricesByArea[] = [];
+      const chunks: EleringSlot[][] = [];
       const missedDays: UtcDay[] = [];
 
       for (const day of pastDays) {

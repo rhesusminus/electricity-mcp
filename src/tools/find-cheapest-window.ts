@@ -2,21 +2,19 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
-  AREA_NAMES,
-  AREA_RESPONSE_KEYS,
-  AREA_TIMEZONES,
-  DEFAULT_AREA,
-  areaSchema,
-  type Area,
-} from "../prices/areas.js";
+  ELERING_15M_SWITCH_TIMESTAMP_SECONDS,
+  SLOT_DURATION_MINUTES,
+  SLOT_DURATION_MS,
+  alignToPriceSlotStartMs,
+} from "../elering/slots.js";
 import {
   MAX_WINDOW_MINUTES,
   MIN_WINDOW_MINUTES,
-  findCheapestWindow,
+  findCheapestQuarterHourWindow,
+  toQuarterHourSlots,
   type CheapestWindowMatch,
 } from "../prices/cheapest-window.js";
 import {
-  SLOT_DURATION_MINUTES,
   formatLocalDateTime,
   formatPriceSlot,
   formattedPriceSlotSchema,
@@ -29,15 +27,11 @@ import {
   validateTimeRange,
   type TimeRange,
 } from "../prices/range.js";
+import { HELSINKI_TZ } from "../prices/timezone.js";
 import type { ServerDeps } from "../server.js";
 import { toToolErrorResult } from "./errors.js";
 
 const findCheapestWindowInputSchema = {
-  area: areaSchema
-    .default(DEFAULT_AREA)
-    .describe(
-      "Nord Pool bidding area: EE (Estonia), FI (Finland), LV (Latvia), or LT (Lithuania). Defaults to EE.",
-    ),
   durationMinutes: z
     .number()
     .int()
@@ -61,7 +55,6 @@ const findCheapestWindowInputSchema = {
 
 export const findCheapestWindowOutputSchema = z.object({
   found: z.boolean(),
-  area: areaSchema,
   timeZone: z.string(),
   durationMinutes: z.number().int(),
   searchStart: z.string(),
@@ -79,7 +72,6 @@ export const findCheapestWindowOutputSchema = z.object({
 export type FindCheapestWindowOutput = z.infer<typeof findCheapestWindowOutputSchema>;
 
 interface SearchArgs {
-  area: Area;
   durationMinutes: number;
   start?: string | undefined;
   end?: string | undefined;
@@ -89,16 +81,16 @@ type SearchRangeResolution =
   | { ok: true; range: TimeRange }
   | { ok: false; searchStart: Date; searchEnd: Date; message: string };
 
-function resolveSearchRange(args: SearchArgs, now: Date, timeZone: string): SearchRangeResolution {
+function resolveSearchRange(args: SearchArgs, now: Date): SearchRangeResolution {
   const startDate = args.start !== undefined ? parseIsoDateTime(args.start, "start") : now;
-  const horizonEnd = getPublishedHorizonEnd(now, args.area);
+  const horizonEnd = getPublishedHorizonEnd(now);
 
   if (args.end === undefined && startDate.getTime() >= horizonEnd.getTime()) {
     return {
       ok: false,
       searchStart: startDate,
       searchEnd: startDate,
-      message: `Not enough published data in range: ${formatLocalDateTime(startDate, timeZone)} (${timeZone}) is beyond the published day-ahead horizon. Tomorrow's prices normally appear around 13:00 CET.`,
+      message: `Not enough published data in range: ${formatLocalDateTime(startDate, HELSINKI_TZ)} (${HELSINKI_TZ}) is beyond the published day-ahead horizon. Tomorrow's prices normally appear around 13:00 CET.`,
     };
   }
 
@@ -118,8 +110,6 @@ function resolveSearchRange(args: SearchArgs, now: Date, timeZone: string): Sear
 }
 
 function buildNotFoundResult(options: {
-  area: Area;
-  timeZone: string;
   durationMinutes: number;
   searchStart: Date;
   searchEnd: Date;
@@ -127,8 +117,7 @@ function buildNotFoundResult(options: {
 }): CallToolResult {
   const structuredContent: FindCheapestWindowOutput = {
     found: false,
-    area: options.area,
-    timeZone: options.timeZone,
+    timeZone: HELSINKI_TZ,
     durationMinutes: options.durationMinutes,
     searchStart: options.searchStart.toISOString(),
     searchEnd: options.searchEnd.toISOString(),
@@ -148,40 +137,44 @@ function buildNotFoundResult(options: {
 }
 
 function buildFoundResult(
-  area: Area,
-  timeZone: string,
   durationMinutes: number,
   range: TimeRange,
   match: CheapestWindowMatch,
+  includedHourlySlots: boolean,
 ): CallToolResult {
   const windowStartDate = new Date(match.windowStartTimestamp * 1000);
   const windowEndDate = new Date(match.windowEndTimestamp * 1000);
   const structuredContent: FindCheapestWindowOutput = {
     found: true,
-    area,
-    timeZone,
+    timeZone: HELSINKI_TZ,
     durationMinutes,
     searchStart: range.start.toISOString(),
     searchEnd: range.end.toISOString(),
     windowStart: windowStartDate.toISOString(),
     windowEnd: windowEndDate.toISOString(),
-    windowStartLocal: formatLocalDateTime(windowStartDate, timeZone),
-    windowEndLocal: formatLocalDateTime(windowEndDate, timeZone),
+    windowStartLocal: formatLocalDateTime(windowStartDate, HELSINKI_TZ),
+    windowEndLocal: formatLocalDateTime(windowEndDate, HELSINKI_TZ),
     averageEurPerMwh: match.averageEurPerMwh,
     averageCentsPerKwh: match.averageCentsPerKwh,
-    slots: match.slots.map((slot) => formatPriceSlot(slot, area)),
+    slots: match.slots.map((slot) => formatPriceSlot(slot, SLOT_DURATION_MINUTES)),
   };
 
-  const areaName = AREA_NAMES[area];
-  const text = [
-    `Cheapest ${String(durationMinutes)}-minute window in ${areaName} (${area}):`,
-    `Window: ${structuredContent.windowStartLocal ?? ""} to ${structuredContent.windowEndLocal ?? ""} (${timeZone})`,
+  const lines = [
+    `Cheapest ${String(durationMinutes)}-minute window in Finland (FI):`,
+    `Window: ${structuredContent.windowStartLocal ?? ""} to ${structuredContent.windowEndLocal ?? ""} (${HELSINKI_TZ})`,
     `Average price: ${match.averageCentsPerKwh.toFixed(3)} c/kWh (${match.averageEurPerMwh.toFixed(2)} EUR/MWh) across ${String(structuredContent.slots.length)} contiguous 15-minute slots.`,
+  ];
+  if (includedHourlySlots) {
+    lines.push(
+      "Prices before 2025-10-01 are hourly; each hour's price applies to its four 15-minute slots.",
+    );
+  }
+  lines.push(
     "Note: Raw Nord Pool exchange price; excludes VAT, network fees, and retailer margin.",
-  ].join("\n");
+  );
 
   return {
-    content: [{ type: "text", text }],
+    content: [{ type: "text", text: lines.join("\n") }],
     structuredContent,
   };
 }
@@ -191,12 +184,9 @@ async function handleFindCheapestWindow(
   getNow: () => Date,
   args: SearchArgs,
 ): Promise<CallToolResult> {
-  const timeZone = AREA_TIMEZONES[args.area];
-  const resolved = resolveSearchRange(args, getNow(), timeZone);
+  const resolved = resolveSearchRange(args, getNow());
   if (!resolved.ok) {
     return buildNotFoundResult({
-      area: args.area,
-      timeZone,
       durationMinutes: args.durationMinutes,
       searchStart: resolved.searchStart,
       searchEnd: resolved.searchEnd,
@@ -205,30 +195,31 @@ async function handleFindCheapestWindow(
   }
 
   const { range } = resolved;
-  const pricesByArea = await deps.eleringClient.getPrices(
-    range.start,
-    toInclusiveApiEnd(range.end),
-  );
-  const areaSlots = filterSlotsInRange(
-    pricesByArea[AREA_RESPONSE_KEYS[args.area]],
+  const rangeStartMs = range.start.getTime();
+  const rangeEndMs = range.end.getTime();
+  const fetchStart = new Date(alignToPriceSlotStartMs(rangeStartMs));
+  const rawSlots = await deps.eleringClient.getPrices(fetchStart, toInclusiveApiEnd(range.end));
+  const rangeSlots = filterSlotsInRange(
+    toQuarterHourSlots(rawSlots),
     range.start,
     range.end,
+  ).filter((slot) => slot.timestamp * 1000 + SLOT_DURATION_MS <= rangeEndMs);
+  const includedHourlySlots = rangeSlots.some(
+    (slot) => slot.timestamp < ELERING_15M_SWITCH_TIMESTAMP_SECONDS,
   );
-  const match = findCheapestWindow(areaSlots, args.durationMinutes);
+  const match = findCheapestQuarterHourWindow(rangeSlots, args.durationMinutes);
 
   if (match === null) {
     const neededSlots = args.durationMinutes / SLOT_DURATION_MINUTES;
     return buildNotFoundResult({
-      area: args.area,
-      timeZone,
       durationMinutes: args.durationMinutes,
       searchStart: range.start,
       searchEnd: range.end,
-      message: `Not enough published data in range to fit a contiguous ${String(args.durationMinutes)}-minute window (received ${String(areaSlots.length)} 15-minute slots; need ${String(neededSlots)} contiguous slots). Day-ahead prices for tomorrow normally appear around 13:00 CET.`,
+      message: `Not enough published data in range to fit a contiguous ${String(args.durationMinutes)}-minute window (received ${String(rangeSlots.length)} 15-minute slots; need ${String(neededSlots)} contiguous slots). Day-ahead prices for tomorrow normally appear around 13:00 CET.`,
     });
   }
 
-  return buildFoundResult(args.area, timeZone, args.durationMinutes, range, match);
+  return buildFoundResult(args.durationMinutes, range, match, includedHourlySlots);
 }
 
 export function registerFindCheapestWindow(server: McpServer, deps: ServerDeps): void {
@@ -239,7 +230,7 @@ export function registerFindCheapestWindow(server: McpServer, deps: ServerDeps):
     {
       title: "Find cheapest electricity window",
       description:
-        "Find the cheapest contiguous window of a given duration (15 to 1440 minutes, multiple of 15) in Nord Pool day-ahead electricity prices for a Baltic or Finnish bidding area (EE, FI, LV, LT; default EE). Defaults to searching from now through the last published slot. Never spans gaps in data. Reports raw exchange price only; excludes VAT, network fees, and retailer margin.",
+        "Find the cheapest contiguous window of a given duration (15 to 1440 minutes, multiple of 15) in Nord Pool day-ahead electricity prices (15-minute slots, or hourly before 2025-10-01) for Finland (FI). Defaults to searching from now through the last published slot. Never spans gaps in data. Reports raw exchange price only; excludes VAT, network fees, and retailer margin.",
       inputSchema: findCheapestWindowInputSchema,
       outputSchema: findCheapestWindowOutputSchema,
       annotations: {

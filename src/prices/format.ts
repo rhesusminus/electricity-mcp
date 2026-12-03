@@ -1,10 +1,7 @@
 import { z } from "zod";
 import type { EleringSlot } from "../elering/schemas.js";
-import { AREA_TIMEZONES, type Area } from "./areas.js";
-
-export const SLOT_DURATION_MINUTES = 15;
-export const SLOT_DURATION_SECONDS = SLOT_DURATION_MINUTES * 60;
-export const SLOT_DURATION_MS = SLOT_DURATION_SECONDS * 1000;
+import { eleringSlotDurationMinutes, type SlotDurationMinutes } from "../elering/slots.js";
+import { HELSINKI_TZ } from "./timezone.js";
 
 export const pricePointSchema = z.object({
   eurPerMwh: z.number(),
@@ -16,6 +13,7 @@ export type PricePoint = z.infer<typeof pricePointSchema>;
 export const formattedPriceSlotSchema = pricePointSchema.extend({
   start: z.string(),
   startLocal: z.string(),
+  durationMinutes: z.union([z.literal(15), z.literal(60)]),
 });
 
 export type FormattedPriceSlot = z.infer<typeof formattedPriceSlotSchema>;
@@ -83,17 +81,28 @@ export function formatAveragePricePoint(sumHundredths: number, count: number): P
   return formatPricePointFromHundredths(avgHundredths);
 }
 
+const dateTimeFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function getDateTimeFormatter(timeZone: string): Intl.DateTimeFormat {
+  let formatter = dateTimeFormatters.get(timeZone);
+  if (formatter === undefined) {
+    formatter = new Intl.DateTimeFormat("en-GB", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    });
+    dateTimeFormatters.set(timeZone, formatter);
+  }
+  return formatter;
+}
+
 export function getLocalDateTimeParts(date: Date, timeZone: string): LocalDateTimeParts {
-  const formatter = new Intl.DateTimeFormat("en-GB", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23",
-  });
+  const formatter = getDateTimeFormatter(timeZone);
   const map = new Map<Intl.DateTimeFormatPartTypes, number>();
   for (const part of formatter.formatToParts(date)) {
     if (part.type !== "literal") {
@@ -137,12 +146,15 @@ export function formatLocalYearMonth(date: Date, timeZone: string): string {
   return formatYearMonth(parts.year, parts.month);
 }
 
-export function formatPriceSlot(slot: EleringSlot, area: Area): FormattedPriceSlot {
+export function formatPriceSlot(
+  slot: EleringSlot,
+  durationMinutes: SlotDurationMinutes = eleringSlotDurationMinutes(slot.timestamp),
+): FormattedPriceSlot {
   const startDate = new Date(slot.timestamp * 1000);
-  const timeZone = AREA_TIMEZONES[area];
   return {
     start: startDate.toISOString(),
-    startLocal: formatLocalDateTime(startDate, timeZone),
+    startLocal: formatLocalDateTime(startDate, HELSINKI_TZ),
+    durationMinutes,
     ...formatPricePoint(slot.price),
   };
 }

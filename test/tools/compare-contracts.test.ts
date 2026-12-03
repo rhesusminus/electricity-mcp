@@ -3,16 +3,12 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { DATAHUB_CSV_HEADER } from "../../src/consumption/datahub-csv.js";
-import type { EleringPricesByArea, EleringSlot } from "../../src/elering/schemas.js";
+import type { EleringSlot } from "../../src/elering/schemas.js";
 import { compareContractsOutputSchema } from "../../src/tools/compare-contracts.js";
 import { assertToolSuccess, connectInMemory, extractFirstText } from "../helpers/mcp.js";
 
 const FIXTURES_DIR = resolve(import.meta.dirname, "../fixtures/datahub");
 const FAKE_MPID = "643000000000000000";
-
-function makeEmptyPrices(): EleringPricesByArea {
-  return { ee: [], fi: [], lv: [], lt: [] };
-}
 
 describe("compare_contracts tool", () => {
   let tempDir: string;
@@ -47,13 +43,12 @@ describe("compare_contracts tool", () => {
       { timestamp: Date.parse("2025-09-30T21:00:00Z") / 1000, price: 60 },
       { timestamp: Date.parse("2025-09-30T22:00:00Z") / 1000, price: 80 },
     ];
-    const getPrices = vi.fn(async (start: Date, end: Date): Promise<EleringPricesByArea> => {
+    const getPrices = vi.fn(async (start: Date, end: Date): Promise<EleringSlot[]> => {
       const startMs = start.getTime();
       const endMs = end.getTime();
-      return Promise.resolve({
-        ...makeEmptyPrices(),
-        fi: allFiSlots.filter((s) => s.timestamp * 1000 >= startMs && s.timestamp * 1000 <= endMs),
-      });
+      return Promise.resolve(
+        allFiSlots.filter((s) => s.timestamp * 1000 >= startMs && s.timestamp * 1000 <= endMs),
+      );
     });
 
     const { client, close } = await connectInMemory({
@@ -106,7 +101,9 @@ describe("compare_contracts tool", () => {
       const parsed = compareContractsOutputSchema.parse(result.structuredContent);
       expect(parsed.totalKwh).toBe(25);
       expect(parsed.consumptionWeightedSpotCentsPerKwh).not.toBeNull();
-      expect(parsed.warnings).toEqual([]);
+      expect(parsed.warnings).toEqual([
+        `Yearly equivalents scale a ${String(parsed.period.days)}-day period linearly to 365 days; seasonal use and prices make them a rough guide only.`,
+      ]);
       expect(parsed.contracts.map((c) => c.name)).toEqual([
         "Cheap spot",
         "Mid fixed",
@@ -117,6 +114,9 @@ describe("compare_contracts tool", () => {
       expect(parsed.contracts[2]?.differenceVsCurrentEur).toBe(0);
 
       const text = extractFirstText(result.content);
+      const currentLine = text.split("\n").find((line) => line.includes("[current]"));
+      expect(currentLine).toBeDefined();
+      expect(currentLine).not.toContain("vs current");
       expect(text).toContain("/yr equiv.");
       expect(text).toContain("Distribution network fees and electricity tax are excluded");
       expect(text).not.toContain(FAKE_MPID);
@@ -259,7 +259,52 @@ describe("compare_contracts tool", () => {
       const parsed = compareContractsOutputSchema.parse(result.structuredContent);
       expect(parsed.warnings).toHaveLength(1);
       expect(parsed.warnings[0]).toContain("1 gap(s)");
-      expect(parsed.warnings[0]).toContain("priced as zero use");
+      expect(parsed.warnings[0]).toContain(
+        "priced as zero use (0 kWh). Monthly fees still count for the whole range, so effective c/kWh is overstated.",
+      );
+    } finally {
+      await close();
+    }
+  });
+
+  it("omits yearly-equivalent warning when period is at least 360 days", async () => {
+    const fullYearFile = join(tempDir, "full-year.csv");
+    await writeFile(
+      fullYearFile,
+      [
+        DATAHUB_CSV_HEADER,
+        `${FAKE_MPID};8716867000030;PT1H;kWh;BN01;2024-12-31T22:00:00Z;1,000000;OK`,
+        `${FAKE_MPID};8716867000030;PT1H;kWh;BN01;2025-12-31T21:00:00Z;1,000000;OK`,
+      ].join("\n"),
+      "utf8",
+    );
+
+    const { client, close } = await connectInMemory({
+      getCurrentPrice: vi.fn(),
+      getPrices: vi.fn(),
+    });
+    try {
+      const result = await client.callTool({
+        name: "compare_contracts",
+        arguments: {
+          files: [fullYearFile],
+          contracts: [
+            {
+              type: "fixed",
+              name: "Current fixed",
+              priceCentsPerKwh: 8,
+              monthlyFeeEur: 3,
+              isCurrent: true,
+            },
+            { type: "fixed", name: "Alt fixed", priceCentsPerKwh: 9, monthlyFeeEur: 2 },
+          ],
+        },
+      });
+
+      assertToolSuccess(result);
+      const parsed = compareContractsOutputSchema.parse(result.structuredContent);
+      expect(parsed.period.days).toBeGreaterThanOrEqual(360);
+      expect(parsed.warnings.some((w) => w.includes("Yearly equivalents"))).toBe(false);
     } finally {
       await close();
     }
@@ -302,6 +347,56 @@ describe("compare_contracts tool", () => {
       expect(getPrices).not.toHaveBeenCalled();
     } finally {
       await close();
+    }
+  });
+
+  it("passes deps.now as quotedAt so January 2023 consumption re-bases from current VAT", async () => {
+    const jan2023File = join(tempDir, "jan-2023.csv");
+    await writeFile(
+      jan2023File,
+      [
+        DATAHUB_CSV_HEADER,
+        `${FAKE_MPID};8716867000030;PT1H;kWh;BN01;2023-01-15T10:00:00Z;100,000000;OK`,
+      ].join("\n"),
+      "utf8",
+    );
+
+    const { client: client2025, close: close2025 } = await connectInMemory(
+      { getCurrentPrice: vi.fn(), getPrices: vi.fn() },
+      () => new Date("2025-11-01T00:00:00Z"),
+    );
+    const { client: client2023, close: close2023 } = await connectInMemory(
+      { getCurrentPrice: vi.fn(), getPrices: vi.fn() },
+      () => new Date("2023-01-20T00:00:00Z"),
+    );
+    try {
+      const args = {
+        files: [jan2023File],
+        contracts: [{ type: "fixed", name: "Fixed 10c", priceCentsPerKwh: 10, monthlyFeeEur: 0 }],
+      };
+
+      const res2025 = await client2025.callTool({ name: "compare_contracts", arguments: args });
+      assertToolSuccess(res2025);
+      const parsed2025 = compareContractsOutputSchema.parse(res2025.structuredContent);
+      // 100 kWh * (10 / 1.255 * 1.10) c/kWh = 876.494... c = 8.76 EUR, effective 8.765 c/kWh
+      expect(parsed2025.contracts[0]).toMatchObject({
+        energyEur: 8.76,
+        totalEur: 8.76,
+        effectiveCentsPerKwh: 8.765,
+      });
+
+      const res2023 = await client2023.callTool({ name: "compare_contracts", arguments: args });
+      assertToolSuccess(res2023);
+      const parsed2023 = compareContractsOutputSchema.parse(res2023.structuredContent);
+      // Quoted at 10% VAT for 10% delivery -> 10.00 EUR, effective 10 c/kWh
+      expect(parsed2023.contracts[0]).toMatchObject({
+        energyEur: 10,
+        totalEur: 10,
+        effectiveCentsPerKwh: 10,
+      });
+    } finally {
+      await close2025();
+      await close2023();
     }
   });
 });

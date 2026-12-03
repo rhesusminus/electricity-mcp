@@ -9,11 +9,7 @@ import {
   StdioClientTransport,
   getDefaultEnvironment,
 } from "@modelcontextprotocol/sdk/client/stdio.js";
-import {
-  eleringPricesResponseSchema,
-  type EleringPricesByArea,
-  type EleringSlot,
-} from "../../src/elering/schemas.js";
+import { eleringPricesResponseSchema, type EleringSlot } from "../../src/elering/schemas.js";
 import { readFixture } from "../helpers/fixtures.js";
 
 const ROOT_DIR = resolve(import.meta.dirname, "../..");
@@ -30,7 +26,7 @@ export const PROXY_ENV_VARS = [
 ] as const;
 
 export interface FakeEleringServerOptions {
-  forceBadRequestFixture?: "error-bad-request.json" | "error-unknown-area.json" | undefined;
+  forceBadRequestFixture?: "error-bad-request.json" | undefined;
 }
 
 export interface FakeEleringServer {
@@ -53,28 +49,23 @@ function mergeSlots(slotLists: readonly (readonly EleringSlot[])[]): EleringSlot
   return [...byTimestamp.values()].sort((a, b) => a.timestamp - b.timestamp);
 }
 
-function loadMergedPriceFixtures(names: readonly string[]): EleringPricesByArea {
-  const datasets: EleringPricesByArea[] = names.map((name) => {
+function loadMergedPriceFixtures(names: readonly string[]): EleringSlot[] {
+  const datasets: EleringSlot[][] = names.map((name) => {
     const parsed = eleringPricesResponseSchema.parse(JSON.parse(readFixture(name)));
     if (!parsed.success) {
       throw new Error(`Expected ${name} fixture to have success=true`);
     }
-    return parsed.data;
+    return parsed.data.fi;
   });
-  return {
-    ee: mergeSlots(datasets.map((d) => d.ee)),
-    fi: mergeSlots(datasets.map((d) => d.fi)),
-    lv: mergeSlots(datasets.map((d) => d.lv)),
-    lt: mergeSlots(datasets.map((d) => d.lt)),
-  };
+  return mergeSlots(datasets);
 }
 
 export async function startFakeEleringServer(
   options: FakeEleringServerOptions = {},
 ): Promise<FakeEleringServer> {
-  const currentFixture = readFixture("current-ee.json");
-  const fixtureData = loadMergedPriceFixtures(["prices-day.json", "prices-2025-09-10.json"]);
-  const unknownAreaFixture = readFixture("error-unknown-area.json");
+  const currentFixture = readFixture("current-fi.json");
+  const fixtureFiSlots = loadMergedPriceFixtures(["prices-day.json", "prices-2025-09-10.json"]);
+  const badRequestFixture = readFixture("error-bad-request.json");
   const forcedErrorBody =
     options.forceBadRequestFixture !== undefined
       ? readFixture(options.forceBadRequestFixture)
@@ -95,7 +86,7 @@ export async function startFakeEleringServer(
       return;
     }
 
-    if (/^\/api\/nps\/price\/(EE|FI|LV|LT)\/current$/.test(reqUrl.pathname)) {
+    if (reqUrl.pathname === "/api/nps/price/FI/current") {
       currentPriceRequests += 1;
       res.statusCode = 200;
       res.end(currentFixture);
@@ -117,10 +108,7 @@ export async function startFakeEleringServer(
         JSON.stringify({
           success: true,
           data: {
-            ee: fixtureData.ee.filter(inRange),
-            fi: fixtureData.fi.filter(inRange),
-            lv: fixtureData.lv.filter(inRange),
-            lt: fixtureData.lt.filter(inRange),
+            fi: fixtureFiSlots.filter(inRange),
           },
         }),
       );
@@ -128,7 +116,7 @@ export async function startFakeEleringServer(
     }
 
     res.statusCode = 400;
-    res.end(unknownAreaFixture);
+    res.end(badRequestFixture);
   });
 
   await new Promise<void>((resolveReady) => {

@@ -1,7 +1,6 @@
 import type { ConsumptionRow } from "../consumption/datahub-csv.js";
 import type { EleringSlot } from "../elering/schemas.js";
 import { eleringSlotDurationMs } from "../elering/slots.js";
-import { AREA_TIMEZONES } from "../prices/areas.js";
 import {
   eurPerMwhToCentsPerKwh,
   formatLocalDateTime,
@@ -10,11 +9,10 @@ import {
   roundKwh,
 } from "../prices/format.js";
 import { getLocalMidnight, listLocalMonths, type LocalMonthWindow } from "../prices/range.js";
+import { HELSINKI_TZ } from "../prices/timezone.js";
 import { BacktestInputError } from "./errors.js";
 import { hasSpotContract, validateContracts, type ContractInput } from "./schemas.js";
-import { vatRateAtMs } from "./vat.js";
-
-const HELSINKI_TZ = AREA_TIMEZONES.FI;
+import { vatRateAt, vatRateAtMs } from "./vat.js";
 
 export interface PriceInterval {
   startMs: number;
@@ -57,6 +55,7 @@ export interface PriceContractsOptions {
   rangeEnd: Date;
   contracts: readonly ContractInput[];
   eleringSlots?: readonly EleringSlot[] | undefined;
+  quotedAt: Date;
 }
 
 interface MonthAccumulator {
@@ -70,15 +69,6 @@ export interface EvaluatedContract {
   inputIndex: number;
   unroundedTotalEur: number;
   result: ContractPricingResult;
-}
-
-/**
- * Floor a UTC timestamp (ms) to the start of the Elering price slot that covers it,
- * using 60-minute slots before ELERING_15M_SWITCH_TIMESTAMP_SECONDS and 15-minute slots from it onward.
- */
-export function alignToPriceSlotStartMs(timestampMs: number): number {
-  const slotMs = eleringSlotDurationMs(Math.floor(timestampMs / 1000));
-  return Math.floor(timestampMs / slotMs) * slotMs;
 }
 
 export function eleringSlotsToPriceIntervals(slots: readonly EleringSlot[]): PriceInterval[] {
@@ -207,7 +197,9 @@ function applyIntervalToContracts(
   interval: ConsumptionRow,
   contracts: readonly ContractInput[],
   bucket: MonthAccumulator,
-  spotInclVatCentsPerKwh: number,
+  spotExVatCentsPerKwh: number,
+  quoteVatMultiplier: number,
+  deliveryVatMultiplier: number,
 ): void {
   for (let i = 0; i < contracts.length; i += 1) {
     const contract = contracts[i];
@@ -216,8 +208,10 @@ function applyIntervalToContracts(
     }
     const cents =
       contract.type === "spot"
-        ? interval.kwh * (spotInclVatCentsPerKwh + contract.marginCentsPerKwh)
-        : interval.kwh * contract.priceCentsPerKwh;
+        ? interval.kwh *
+          (spotExVatCentsPerKwh + contract.marginCentsPerKwh / quoteVatMultiplier) *
+          deliveryVatMultiplier
+        : interval.kwh * (contract.priceCentsPerKwh / quoteVatMultiplier) * deliveryVatMultiplier;
     bucket.energyEurByContract[i] = (bucket.energyEurByContract[i] ?? 0) + cents / 100;
   }
 }
@@ -241,6 +235,7 @@ function accumulateEnergyCosts(
   contracts: readonly ContractInput[],
   accumulators: readonly MonthAccumulator[],
   priceIntervals: readonly PriceInterval[] | null,
+  quoteVatMultiplier: number,
 ): { totalKwh: number; totalSpotInclVatCents: number } {
   let monthIndex = 0;
   let priceCursor = 0;
@@ -262,20 +257,27 @@ function accumulateEnergyCosts(
       );
     }
 
-    let spotInclVatCentsPerKwh = 0;
+    const deliveryVatMultiplier = 1 + vatRateAtMs(interval.startMs);
+    let spotExVatCentsPerKwh = 0;
     if (priceIntervals !== null) {
       const resolved = computeSpotCentsPerKwh(interval, priceIntervals, priceCursor);
       priceCursor = resolved.nextCursor;
-      const vatRate = vatRateAtMs(interval.startMs);
+      spotExVatCentsPerKwh = resolved.spotCentsPerKwh;
       // Negative spot prices receive the same (1 + VAT) multiplier because VAT is netted
       // at invoice level, making a negative price a larger credit.
-      spotInclVatCentsPerKwh = resolved.spotCentsPerKwh * (1 + vatRate);
-      totalSpotInclVatCents += interval.kwh * spotInclVatCentsPerKwh;
+      totalSpotInclVatCents += interval.kwh * spotExVatCentsPerKwh * deliveryVatMultiplier;
     }
 
     bucket.kwh += interval.kwh;
     totalKwh += interval.kwh;
-    applyIntervalToContracts(interval, contracts, bucket, spotInclVatCentsPerKwh);
+    applyIntervalToContracts(
+      interval,
+      contracts,
+      bucket,
+      spotExVatCentsPerKwh,
+      quoteVatMultiplier,
+      deliveryVatMultiplier,
+    );
   }
 
   return { totalKwh, totalSpotInclVatCents };
@@ -286,12 +288,15 @@ function evaluateContract(
   contractIndex: number,
   accumulators: readonly MonthAccumulator[],
   totalKwh: number,
+  quoteVatMultiplier: number,
 ): EvaluatedContract {
+  const feeBaseEur = contract.monthlyFeeEur / quoteVatMultiplier;
   let totalEnergyEur = 0;
   let totalFeesEur = 0;
   const months: ContractMonthResult[] = accumulators.map((acc) => {
     const energyEur = acc.energyEurByContract[contractIndex] ?? 0;
-    const feesEur = (contract.monthlyFeeEur * acc.daysCovered) / acc.window.daysInMonth;
+    const monthFeeEur = feeBaseEur * (1 + vatRateAtMs(acc.window.start.getTime()));
+    const feesEur = (monthFeeEur * acc.daysCovered) / acc.window.daysInMonth;
     totalEnergyEur += energyEur;
     totalFeesEur += feesEur;
     return {
@@ -347,6 +352,7 @@ export function rankWithDifferences(
 export function priceContracts(options: PriceContractsOptions): PricingResult {
   validateContracts(options.contracts);
 
+  const quoteVatMultiplier = 1 + vatRateAt(options.quotedAt);
   const needsSpot = hasSpotContract(options.contracts);
   const priceIntervals = needsSpot
     ? eleringSlotsToPriceIntervals(options.eleringSlots ?? [])
@@ -369,10 +375,11 @@ export function priceContracts(options: PriceContractsOptions): PricingResult {
     options.contracts,
     accumulators,
     priceIntervals,
+    quoteVatMultiplier,
   );
 
   const evaluated = options.contracts.map((contract, index) =>
-    evaluateContract(contract, index, accumulators, totalKwh),
+    evaluateContract(contract, index, accumulators, totalKwh, quoteVatMultiplier),
   );
   const ranked = rankWithDifferences(evaluated, periodDays);
 

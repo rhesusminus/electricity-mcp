@@ -7,15 +7,6 @@ export const eleringSlotSchema = z.object({
 
 export type EleringSlot = z.infer<typeof eleringSlotSchema>;
 
-export const eleringPricesByAreaSchema = z.object({
-  ee: z.array(eleringSlotSchema),
-  fi: z.array(eleringSlotSchema),
-  lv: z.array(eleringSlotSchema),
-  lt: z.array(eleringSlotSchema),
-});
-
-export type EleringPricesByArea = z.infer<typeof eleringPricesByAreaSchema>;
-
 const eleringFailureSchema = z.object({
   success: z.literal(false),
   messages: z.array(z.string()).optional(),
@@ -32,7 +23,9 @@ export const eleringCurrentPriceResponseSchema = z.discriminatedUnion("success",
 export const eleringPricesResponseSchema = z.discriminatedUnion("success", [
   z.object({
     success: z.literal(true),
-    data: eleringPricesByAreaSchema,
+    data: z.object({
+      fi: z.array(eleringSlotSchema),
+    }),
   }),
   eleringFailureSchema,
 ]);

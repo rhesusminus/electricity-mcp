@@ -49,22 +49,22 @@ describe("range validation and DST slot counting", () => {
   });
 
   it("computes expectedCount for normal, spring-forward (23h), and fall-back (25h) days", () => {
-    const normalDayStart = getLocalDayStart(new Date("2026-11-28T12:00:00Z"), "Europe/Tallinn", 0);
-    const normalDayEnd = getLocalDayStart(new Date("2026-11-28T12:00:00Z"), "Europe/Tallinn", 1);
+    const normalDayStart = getLocalDayStart(new Date("2026-11-28T12:00:00Z"), "Europe/Helsinki", 0);
+    const normalDayEnd = getLocalDayStart(new Date("2026-11-28T12:00:00Z"), "Europe/Helsinki", 1);
     expect(normalDayStart.toISOString()).toBe("2026-11-27T22:00:00.000Z");
     expect(normalDayEnd.toISOString()).toBe("2026-11-28T22:00:00.000Z");
     expect(countExpectedSlots(normalDayStart, normalDayEnd)).toBe(96);
 
-    // 2027-03-28: clocks spring forward 03:00 -> 04:00 in Europe/Tallinn (23-hour day = 92 slots)
-    const springStart = getLocalDayStart(new Date("2027-03-28T12:00:00Z"), "Europe/Tallinn", 0);
-    const springEnd = getLocalDayStart(new Date("2027-03-28T12:00:00Z"), "Europe/Tallinn", 1);
+    // 2027-03-28: clocks spring forward 03:00 -> 04:00 in Europe/Helsinki (23-hour day = 92 slots)
+    const springStart = getLocalDayStart(new Date("2027-03-28T12:00:00Z"), "Europe/Helsinki", 0);
+    const springEnd = getLocalDayStart(new Date("2027-03-28T12:00:00Z"), "Europe/Helsinki", 1);
     expect(springStart.toISOString()).toBe("2027-03-27T22:00:00.000Z");
     expect(springEnd.toISOString()).toBe("2027-03-28T21:00:00.000Z");
     expect(countExpectedSlots(springStart, springEnd)).toBe(92);
 
-    // 2026-10-25: clocks fall back 04:00 -> 03:00 in Europe/Tallinn (25-hour day = 100 slots)
-    const fallStart = getLocalDayStart(new Date("2026-10-25T12:00:00Z"), "Europe/Tallinn", 0);
-    const fallEnd = getLocalDayStart(new Date("2026-10-25T12:00:00Z"), "Europe/Tallinn", 1);
+    // 2026-10-25: clocks fall back 04:00 -> 03:00 in Europe/Helsinki (25-hour day = 100 slots)
+    const fallStart = getLocalDayStart(new Date("2026-10-25T12:00:00Z"), "Europe/Helsinki", 0);
+    const fallEnd = getLocalDayStart(new Date("2026-10-25T12:00:00Z"), "Europe/Helsinki", 1);
     expect(fallStart.toISOString()).toBe("2026-10-24T21:00:00.000Z");
     expect(fallEnd.toISOString()).toBe("2026-10-25T22:00:00.000Z");
     expect(countExpectedSlots(fallStart, fallEnd)).toBe(100);
@@ -93,7 +93,7 @@ describe("range validation and DST slot counting", () => {
 
   it("computes default prices range as start of today to end of tomorrow local time", () => {
     const now = new Date("2026-11-28T10:30:00.000Z");
-    const range = getDefaultPricesRange(now, "EE");
+    const range = getDefaultPricesRange(now);
     expect(range.start.toISOString()).toBe("2026-11-27T22:00:00.000Z");
     expect(range.end.toISOString()).toBe("2026-11-29T22:00:00.000Z");
     expect(countExpectedSlots(range.start, range.end)).toBe(192);

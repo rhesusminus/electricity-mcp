@@ -81,13 +81,26 @@ describe("format", () => {
     expect(formatLocalDateTime(summerSlot, "Europe/Helsinki")).toBe("2026-07-02 00:15");
   });
 
-  it("formats a price slot with UTC ISO, local time, EUR/MWh, and c/kWh", () => {
-    const formatted = formatPriceSlot({ timestamp: 1795824000, price: 150.12 }, "EE");
+  it("formats a price slot with UTC ISO, local time, durationMinutes, EUR/MWh, and c/kWh", () => {
+    const formatted = formatPriceSlot({ timestamp: 1795824000, price: 150.12 });
     expect(formatted).toEqual({
       start: "2026-11-28T00:00:00.000Z",
       startLocal: "2026-11-28 02:00",
+      durationMinutes: 15,
       eurPerMwh: 150.12,
       centsPerKwh: 15.012,
+    });
+
+    const hourly = formatPriceSlot({
+      timestamp: Date.parse("2025-09-10T00:00:00Z") / 1000,
+      price: 40,
+    });
+    expect(hourly).toEqual({
+      start: "2025-09-10T00:00:00.000Z",
+      startLocal: "2025-09-10 03:00",
+      durationMinutes: 60,
+      eurPerMwh: 40,
+      centsPerKwh: 4,
     });
   });
 

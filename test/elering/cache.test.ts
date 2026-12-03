@@ -3,80 +3,68 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCachedEleringClient, resolveCacheDir } from "../../src/elering/cache.js";
-import type { EleringClient } from "../../src/elering/client.js";
-import type { EleringPricesByArea, EleringSlot } from "../../src/elering/schemas.js";
+import { createEleringClient, type EleringClient } from "../../src/elering/client.js";
+import type { EleringSlot } from "../../src/elering/schemas.js";
 import { eleringSlotDurationMs } from "../../src/elering/slots.js";
-import type { Area, LowercaseArea } from "../../src/prices/areas.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 interface FakeInnerOptions {
-  omitSlot?: { area: LowercaseArea; timestamp: number } | undefined;
+  omitTimestamp?: number | undefined;
 }
 
 interface FakeInnerClient {
   client: EleringClient;
   priceCalls: Array<{ start: Date; end: Date }>;
-  currentPriceCalls: Area[];
+  currentPriceCallCount: () => number;
 }
 
-function deterministicPrice(timestamp: number, areaOffset: number): number {
-  return Math.round(((timestamp % 100_000) / 100 + areaOffset) * 100) / 100;
+function deterministicPrice(timestamp: number): number {
+  return Math.round(((timestamp % 100_000) / 100 + 2) * 100) / 100;
 }
 
 function generateDeterministicPrices(
   start: Date,
   end: Date,
-  omitSlot?: { area: LowercaseArea; timestamp: number },
-): EleringPricesByArea {
+  omitTimestamp?: number,
+): EleringSlot[] {
   const startMs = start.getTime();
   const endMs = end.getTime();
-  const data: EleringPricesByArea = { ee: [], fi: [], lv: [], lt: [] };
+  const slots: EleringSlot[] = [];
   if (startMs > endMs) {
-    return data;
+    return slots;
   }
 
   let cursorMs = Math.floor(startMs / DAY_MS) * DAY_MS;
   while (cursorMs <= endMs) {
     const timestamp = Math.floor(cursorMs / 1000);
-    if (cursorMs >= startMs) {
-      const entries: ReadonlyArray<readonly [LowercaseArea, number]> = [
-        ["ee", 1],
-        ["fi", 2],
-        ["lv", 3],
-        ["lt", 4],
-      ];
-      for (const [area, offset] of entries) {
-        if (omitSlot?.area === area && omitSlot.timestamp === timestamp) {
-          continue;
-        }
-        data[area].push({ timestamp, price: deterministicPrice(timestamp, offset) });
-      }
+    if (cursorMs >= startMs && omitTimestamp !== timestamp) {
+      slots.push({ timestamp, price: deterministicPrice(timestamp) });
     }
     cursorMs += eleringSlotDurationMs(timestamp);
   }
-  return data;
+  return slots;
 }
 
 function createFakeInnerClient(options: FakeInnerOptions = {}): FakeInnerClient {
   const priceCalls: Array<{ start: Date; end: Date }> = [];
-  const currentPriceCalls: Area[] = [];
+  let currentCalls = 0;
 
   const client: EleringClient = {
-    getCurrentPrice(area: Area): Promise<EleringSlot> {
-      currentPriceCalls.push(area);
+    getCurrentPrice(): Promise<EleringSlot> {
+      currentCalls += 1;
       return Promise.resolve({
         timestamp: 1764374400,
-        price: 42.5 + currentPriceCalls.length,
+        price: 42.5 + currentCalls,
       });
     },
-    getPrices(start: Date, end: Date): Promise<EleringPricesByArea> {
+    getPrices(start: Date, end: Date): Promise<EleringSlot[]> {
       priceCalls.push({ start: new Date(start.getTime()), end: new Date(end.getTime()) });
-      return Promise.resolve(generateDeterministicPrices(start, end, options.omitSlot));
+      return Promise.resolve(generateDeterministicPrices(start, end, options.omitTimestamp));
     },
   };
 
-  return { client, priceCalls, currentPriceCalls };
+  return { client, priceCalls, currentPriceCallCount: () => currentCalls };
 }
 
 async function fileExists(path: string): Promise<boolean> {
@@ -120,6 +108,43 @@ describe("createCachedEleringClient", () => {
 
     expect(await fileExists(join(cacheDir, "prices", "2026-11-27.json"))).toBe(true);
     expect(await fileExists(join(cacheDir, "prices", "2026-11-28.json"))).toBe(true);
+  });
+
+  it("caches a day with complete FI data even when raw Elering response lacks other areas", async () => {
+    const start = new Date("2026-11-20T00:00:00.000Z");
+    const end = new Date("2026-11-20T23:59:59.999Z");
+    const fiSlots = generateDeterministicPrices(start, end);
+    let fetchCount = 0;
+
+    const inner = createEleringClient({
+      baseUrl: "https://example.test/api",
+      fetch: vi.fn(() => {
+        fetchCount += 1;
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              success: true,
+              data: { fi: fiSlots, ee: [], lv: [], lt: [] },
+            }),
+            { status: 200 },
+          ),
+        );
+      }),
+    });
+    const cached = createCachedEleringClient(inner, { cacheDir, now: () => FIXED_NOW });
+
+    const first = await cached.getPrices(start, end);
+    expect(first).toEqual(fiSlots);
+    expect(fetchCount).toBe(1);
+
+    const filePath = join(cacheDir, "prices", "2026-11-20.json");
+    expect(await fileExists(filePath)).toBe(true);
+    const written: unknown = JSON.parse(await readFile(filePath, "utf8"));
+    expect(written).toEqual({ version: 2, day: "2026-11-20", slots: fiSlots });
+
+    const second = await cached.getPrices(start, end);
+    expect(second).toEqual(fiSlots);
+    expect(fetchCount).toBe(1);
   });
 
   it("caches yesterday while fetching today every time without writing today's file", async () => {
@@ -215,31 +240,25 @@ describe("createCachedEleringClient", () => {
 
       if (startIso === "2025-09-30T00:00:00.000Z") {
         // 22 hourly slots (00:00..21:00) + 8 quarter-hour slots (22:00..23:45)
-        expect(first.ee).toHaveLength(30);
-        expect(first.fi).toHaveLength(30);
-        expect(first.lv).toHaveLength(30);
-        expect(first.lt).toHaveLength(30);
+        expect(first).toHaveLength(30);
       }
     },
   );
 
   it("returns an incomplete day without caching it", async () => {
     const missingTs = Math.floor(Date.parse("2026-11-25T12:00:00.000Z") / 1000);
-    const fake = createFakeInnerClient({ omitSlot: { area: "lt", timestamp: missingTs } });
+    const fake = createFakeInnerClient({ omitTimestamp: missingTs });
     const cached = createCachedEleringClient(fake.client, {
       cacheDir,
       now: () => FIXED_NOW,
     });
     const start = new Date("2026-11-25T00:00:00.000Z");
     const end = new Date("2026-11-25T23:59:59.999Z");
-    const expected = generateDeterministicPrices(start, end, {
-      area: "lt",
-      timestamp: missingTs,
-    });
+    const expected = generateDeterministicPrices(start, end, missingTs);
 
     const first = await cached.getPrices(start, end);
     expect(first).toEqual(expected);
-    expect(first.lt).toHaveLength(95);
+    expect(first).toHaveLength(95);
     expect(await fileExists(join(cacheDir, "prices", "2026-11-25.json"))).toBe(false);
 
     const second = await cached.getPrices(start, end);
@@ -253,22 +272,24 @@ describe("createCachedEleringClient", () => {
       content: "{not valid json",
     },
     {
-      name: "wrong version",
+      name: "legacy version 1 file",
       content: JSON.stringify({
-        version: 2,
+        version: 1,
         day: "2026-11-20",
-        data: generateDeterministicPrices(
-          new Date("2026-11-20T00:00:00.000Z"),
-          new Date("2026-11-20T23:59:59.999Z"),
-        ),
+        data: {
+          fi: generateDeterministicPrices(
+            new Date("2026-11-20T00:00:00.000Z"),
+            new Date("2026-11-20T23:59:59.999Z"),
+          ),
+        },
       }),
     },
     {
       name: "mismatched day field",
       content: JSON.stringify({
-        version: 1,
+        version: 2,
         day: "2026-11-19",
-        data: generateDeterministicPrices(
+        slots: generateDeterministicPrices(
           new Date("2026-11-20T00:00:00.000Z"),
           new Date("2026-11-20T23:59:59.999Z"),
         ),
@@ -277,9 +298,9 @@ describe("createCachedEleringClient", () => {
     {
       name: "incomplete cached data",
       content: JSON.stringify({
-        version: 1,
+        version: 2,
         day: "2026-11-20",
-        data: { ee: [], fi: [], lv: [], lt: [] },
+        slots: [],
       }),
     },
   ])("treats $name as a miss and overwrites the cache file", async ({ content }) => {
@@ -302,7 +323,7 @@ describe("createCachedEleringClient", () => {
     expect(fake.priceCalls).toHaveLength(1);
 
     const rewritten: unknown = JSON.parse(await readFile(filePath, "utf8"));
-    expect(rewritten).toEqual({ version: 1, day: "2026-11-20", data: expected });
+    expect(rewritten).toEqual({ version: 2, day: "2026-11-20", slots: expected });
 
     const second = await cached.getPrices(start, end);
     expect(second).toEqual(expected);
@@ -342,30 +363,30 @@ describe("createCachedEleringClient", () => {
     }
   });
 
-  it("splits consecutive runs of misses at 31 days and around cached days", async () => {
+  it("splits consecutive runs of misses at 32 days and around cached days", async () => {
     const fake = createFakeInnerClient();
     const cached = createCachedEleringClient(fake.client, {
       cacheDir,
       now: () => FIXED_NOW,
     });
-    // 65 consecutive past days: 2026-09-01 through 2026-11-04
+    // 66 consecutive past days: 2026-09-01 through 2026-11-05 (32 + 32 + 2)
     const start = new Date("2026-09-01T00:00:00.000Z");
-    const end = new Date("2026-11-04T23:59:59.999Z");
+    const end = new Date("2026-11-05T23:59:59.999Z");
 
     const result = await cached.getPrices(start, end);
-    expect(result.fi).toHaveLength(65 * 96);
+    expect(result).toHaveLength(66 * 96);
     expect(fake.priceCalls).toEqual([
       {
         start: new Date("2026-09-01T00:00:00.000Z"),
-        end: new Date("2026-10-01T23:59:59.999Z"),
+        end: new Date("2026-10-02T23:59:59.999Z"),
       },
       {
-        start: new Date("2026-10-02T00:00:00.000Z"),
-        end: new Date("2026-11-01T23:59:59.999Z"),
+        start: new Date("2026-10-03T00:00:00.000Z"),
+        end: new Date("2026-11-03T23:59:59.999Z"),
       },
       {
-        start: new Date("2026-11-02T00:00:00.000Z"),
-        end: new Date("2026-11-04T23:59:59.999Z"),
+        start: new Date("2026-11-04T00:00:00.000Z"),
+        end: new Date("2026-11-05T23:59:59.999Z"),
       },
     ]);
 
@@ -398,10 +419,10 @@ describe("createCachedEleringClient", () => {
       now: () => FIXED_NOW,
     });
 
-    const first = await cached.getCurrentPrice("FI");
-    const second = await cached.getCurrentPrice("FI");
+    const first = await cached.getCurrentPrice();
+    const second = await cached.getCurrentPrice();
 
-    expect(fake.currentPriceCalls).toEqual(["FI", "FI"]);
+    expect(fake.currentPriceCallCount()).toBe(2);
     expect(first.price).toBe(43.5);
     expect(second.price).toBe(44.5);
   });

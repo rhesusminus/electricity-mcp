@@ -1,5 +1,5 @@
-import { AREA_TIMEZONES } from "../prices/areas.js";
 import { getLocalMidnight } from "../prices/range.js";
+import { HELSINKI_TZ } from "../prices/timezone.js";
 
 export interface VatPeriod {
   /** Inclusive start date in Europe/Helsinki (YYYY-MM-DD), or null for earliest period. */
@@ -9,8 +9,6 @@ export interface VatPeriod {
   /** Finnish VAT rate as a decimal (e.g. 0.255 for 25.5%). */
   rate: number;
 }
-
-const HELSINKI_TZ = AREA_TIMEZONES.FI;
 
 function parseHelsinkiDateStartMs(dateStr: string): number {
   const [yearStr, monthStr, dayStr] = dateStr.split("-");

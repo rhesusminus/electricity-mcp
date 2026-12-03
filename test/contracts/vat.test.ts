@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { vatRateAt } from "../../src/contracts/vat.js";
+import { FI_VAT_PERIODS, vatRateAt } from "../../src/contracts/vat.js";
 
 describe("Finnish electricity VAT table (Europe/Helsinki delivery date)", () => {
+  it("starts every dated VAT change on the 1st of a month so monthly fee VAT is uniform per month", () => {
+    for (const period of FI_VAT_PERIODS) {
+      if (period.fromDate !== null) {
+        expect(period.fromDate).toMatch(/^\d{4}-\d{2}-01$/);
+      }
+    }
+  });
   it("applies 24% before 2022-12-01 and 10% starting 2022-12-01 00:00 EET", () => {
     expect(vatRateAt(new Date("2022-11-30T21:59:59Z"))).toBe(0.24); // 2022-11-30 23:59:59+02:00
     expect(vatRateAt(new Date("2022-11-30T22:00:00Z"))).toBe(0.1); // 2022-12-01 00:00:00+02:00

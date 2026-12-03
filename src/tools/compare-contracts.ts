@@ -8,7 +8,7 @@ import {
   findConsumptionGaps,
   loadConsumptionFiles,
 } from "../consumption/load.js";
-import { alignToPriceSlotStartMs, priceContracts, type PricingResult } from "../contracts/cost.js";
+import { priceContracts, type PricingResult } from "../contracts/cost.js";
 import {
   contractsInputSchema,
   hasSpotContract,
@@ -16,7 +16,7 @@ import {
   type ContractInput,
 } from "../contracts/schemas.js";
 import type { EleringSlot } from "../elering/schemas.js";
-import { AREA_RESPONSE_KEYS, AREA_TIMEZONES } from "../prices/areas.js";
+import { alignToPriceSlotStartMs } from "../elering/slots.js";
 import { formatLocalDateTime, roundTo } from "../prices/format.js";
 import {
   RangeValidationError,
@@ -26,10 +26,10 @@ import {
   validateTimeRange,
   type TimeRange,
 } from "../prices/range.js";
+import { HELSINKI_TZ } from "../prices/timezone.js";
 import type { ServerDeps } from "../server.js";
 import { toToolErrorResult } from "./errors.js";
 
-const HELSINKI_TZ = AREA_TIMEZONES.FI;
 export const MAX_COMPARE_RANGE_DAYS = 731;
 export const MAX_COMPARE_RANGE_MS = MAX_COMPARE_RANGE_DAYS * 24 * 60 * 60 * 1000;
 
@@ -178,17 +178,21 @@ function selectRowsInRange(
   return selected;
 }
 
+const SHORT_PERIOD_WARNING_DAYS = 360;
+
 function collectWarnings(
   rowsInRange: readonly ConsumptionRow[],
   rangeStartMs: number,
   rangeEndMs: number,
+  periodDays: number,
+  hasCurrentContract: boolean,
 ): string[] {
   const warnings: string[] = [];
   const gaps = findConsumptionGaps(rowsInRange, rangeStartMs, rangeEndMs);
   if (gaps.length > 0) {
     const missingMinutes = gaps.reduce((sum, gap) => sum + gap.durationMinutes, 0);
     warnings.push(
-      `Consumption data has ${String(gaps.length)} gap(s) inside the selected range (${String(missingMinutes)} minutes total); missing intervals were priced as zero use (0 kWh).`,
+      `Consumption data has ${String(gaps.length)} gap(s) inside the selected range (${String(missingMinutes)} minutes total); missing intervals were priced as zero use (0 kWh). Monthly fees still count for the whole range, so effective c/kWh is overstated.`,
     );
   }
 
@@ -198,6 +202,14 @@ function collectWarnings(
       `${String(nonOkCount)} consumption interval(s) in the selected range have non-OK reading quality.`,
     );
   }
+
+  if (hasCurrentContract && periodDays < SHORT_PERIOD_WARNING_DAYS) {
+    const roundedDays = roundTo(periodDays, 3);
+    warnings.push(
+      `Yearly equivalents scale a ${String(roundedDays)}-day period linearly to 365 days; seasonal use and prices make them a rough guide only.`,
+    );
+  }
+
   return warnings;
 }
 
@@ -213,11 +225,11 @@ async function fetchMonthlyFiSpotSlots(deps: ServerDeps, range: TimeRange): Prom
     if (chunkStartMs >= chunkEndMs) {
       continue;
     }
-    const pricesByArea = await deps.eleringClient.getPrices(
+    const slots = await deps.eleringClient.getPrices(
       new Date(chunkStartMs),
       toInclusiveApiEnd(new Date(chunkEndMs)),
     );
-    for (const slot of pricesByArea[AREA_RESPONSE_KEYS.FI]) {
+    for (const slot of slots) {
       collected.push(slot);
     }
   }
@@ -249,7 +261,7 @@ function formatComparisonText(output: CompareContractsOutput): string {
         ? `${contract.effectiveCentsPerKwh.toFixed(3)} c/kWh`
         : "n/a";
     let diffText = "";
-    if (contract.differenceVsCurrentEur !== undefined) {
+    if (!contract.isCurrent && contract.differenceVsCurrentEur !== undefined) {
       const yearlyDiff = contract.yearlyDifferenceVsCurrentEur;
       const yearlyNote =
         yearlyDiff !== undefined ? ` (${formatSignedEur(yearlyDiff)}/yr equiv.)` : "";
@@ -293,6 +305,7 @@ function buildStructuredOutput(
 
 async function handleCompareContracts(
   deps: ServerDeps,
+  getNow: () => Date,
   args: CompareArgs,
 ): Promise<CallToolResult> {
   // Check cheaply validated arguments before file I/O or HTTP calls.
@@ -305,7 +318,6 @@ async function handleCompareContracts(
   const rangeStartMs = range.start.getTime();
   const rangeEndMs = range.end.getTime();
   const rowsInRange = selectRowsInRange(loaded.rows, rangeStartMs, rangeEndMs);
-  const warnings = collectWarnings(rowsInRange, rangeStartMs, rangeEndMs);
 
   const eleringSlots = hasSpotContract(args.contracts)
     ? await fetchMonthlyFiSpotSlots(deps, range)
@@ -317,7 +329,17 @@ async function handleCompareContracts(
     rangeEnd: range.end,
     contracts: args.contracts,
     eleringSlots,
+    quotedAt: getNow(),
   });
+
+  const hasCurrentContract = args.contracts.some((contract) => contract.isCurrent === true);
+  const warnings = collectWarnings(
+    rowsInRange,
+    rangeStartMs,
+    rangeEndMs,
+    pricing.periodDays,
+    hasCurrentContract,
+  );
 
   const structuredContent = buildStructuredOutput(range, pricing, warnings);
   return {
@@ -327,12 +349,14 @@ async function handleCompareContracts(
 }
 
 export function registerCompareContracts(server: McpServer, deps: ServerDeps): void {
+  const getNow = deps.now ?? (() => new Date());
+
   server.registerTool(
     "compare_contracts",
     {
       title: "Compare Finnish electricity contracts (historical backtest)",
       description:
-        "Historical backtest (no forecasting) comparing 1 to 10 Finnish electricity contracts (spot + margin or fixed price, all terms including VAT) against metered Fingrid Datahub CSV consumption. Applies historical Finnish VAT rates to Nord Pool FI spot prices fetched from Elering (only when spot contracts are given), prorates monthly fees in Europe/Helsinki time, and ranks contracts cheapest first with yearly-equivalent differences against the current contract. Distribution network fees and electricity tax are excluded because they are the same for every retailer.",
+        "Historical backtest (no forecasting) comparing 1 to 10 Finnish electricity contracts (spot + margin or fixed price, quoted including today's VAT and re-based to historical VAT for each delivery date) against metered Fingrid Datahub CSV consumption. Applies historical Finnish VAT rates to Nord Pool FI spot prices fetched from Elering (only when spot contracts are given), prorates monthly fees in Europe/Helsinki time, and ranks contracts cheapest first with yearly-equivalent differences against the current contract. Distribution network fees and electricity tax are excluded because they are the same for every retailer.",
       inputSchema: compareContractsInputSchema,
       outputSchema: compareContractsOutputSchema,
       annotations: {
@@ -343,7 +367,7 @@ export function registerCompareContracts(server: McpServer, deps: ServerDeps): v
     },
     async (args): Promise<CallToolResult> => {
       try {
-        return await handleCompareContracts(deps, args);
+        return await handleCompareContracts(deps, getNow, args);
       } catch (error: unknown) {
         return toToolErrorResult(error);
       }

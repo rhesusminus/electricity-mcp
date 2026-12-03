@@ -1,4 +1,4 @@
-import { SLOT_DURATION_MS } from "../prices/format.js";
+import { SLOT_DURATION_MS } from "../elering/slots.js";
 import { parseIsoDateTime, RangeValidationError } from "../prices/range.js";
 import { ConsumptionError } from "./errors.js";
 
@@ -52,7 +52,12 @@ function parseKwh(raw: string, lineNumber: number): number {
       `Invalid consumption quantity "${trimmed}" on line ${String(lineNumber)}: value is not finite.`,
     );
   }
-  return parsed;
+  if (parsed < 0) {
+    throw new ConsumptionError(
+      `Negative quantity "${trimmed}" on line ${String(lineNumber)}: only consumption exports are supported (this looks like production or export data).`,
+    );
+  }
+  return parsed === 0 ? 0 : parsed;
 }
 
 function parseRowTimestampMs(raw: string, lineNumber: number): number {
@@ -78,7 +83,9 @@ function validateHeader(headerLine: string): void {
     columns.length === EXPECTED_COLUMNS.length &&
     EXPECTED_COLUMNS.every((expected, index) => columns[index] === expected);
   if (!matches) {
-    throw new ConsumptionError(`Unexpected Datahub CSV header. Expected: "${DATAHUB_CSV_HEADER}".`);
+    throw new ConsumptionError(
+      `Unexpected Datahub CSV header. Expected: "${DATAHUB_CSV_HEADER}". Export the CSV from OmaDatahub with the Finnish language setting.`,
+    );
   }
 }
 
