@@ -1,12 +1,11 @@
 import type { EleringSlot } from "../elering/schemas.js";
-import { eleringSlotDurationMs } from "../elering/slots.js";
 import {
   SLOT_DURATION_MINUTES,
   SLOT_DURATION_MS,
   SLOT_DURATION_SECONDS,
-  formatAveragePricePoint,
-  toHundredths,
-} from "./format.js";
+  eleringSlotDurationMs,
+} from "../elering/slots.js";
+import { formatAveragePricePoint, toHundredths } from "./format.js";
 
 export const MIN_WINDOW_MINUTES = SLOT_DURATION_MINUTES;
 export const MAX_WINDOW_MINUTES = 1440;

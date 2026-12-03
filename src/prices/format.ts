@@ -1,15 +1,7 @@
 import { z } from "zod";
 import type { EleringSlot } from "../elering/schemas.js";
-import {
-  SLOT_DURATION_MINUTES,
-  SLOT_DURATION_MS,
-  SLOT_DURATION_SECONDS,
-  eleringSlotDurationMinutes,
-  type SlotDurationMinutes,
-} from "../elering/slots.js";
+import { eleringSlotDurationMinutes, type SlotDurationMinutes } from "../elering/slots.js";
 import { HELSINKI_TZ } from "./timezone.js";
-
-export { SLOT_DURATION_MINUTES, SLOT_DURATION_MS, SLOT_DURATION_SECONDS };
 
 export const pricePointSchema = z.object({
   eurPerMwh: z.number(),

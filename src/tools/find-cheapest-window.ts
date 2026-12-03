@@ -2,6 +2,8 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
+  SLOT_DURATION_MINUTES,
+  SLOT_DURATION_MS,
   alignToPriceSlotStartMs,
   eleringSlotDurationMs,
   eleringSlotEndMs,
@@ -14,8 +16,6 @@ import {
   type CheapestWindowMatch,
 } from "../prices/cheapest-window.js";
 import {
-  SLOT_DURATION_MINUTES,
-  SLOT_DURATION_MS,
   formatLocalDateTime,
   formatPriceSlot,
   formattedPriceSlotSchema,

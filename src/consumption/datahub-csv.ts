@@ -1,4 +1,4 @@
-import { SLOT_DURATION_MS } from "../prices/format.js";
+import { SLOT_DURATION_MS } from "../elering/slots.js";
 import { parseIsoDateTime, RangeValidationError } from "../prices/range.js";
 import { ConsumptionError } from "./errors.js";
 
