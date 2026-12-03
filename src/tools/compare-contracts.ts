@@ -292,6 +292,7 @@ function buildStructuredOutput(
 
 async function handleCompareContracts(
   deps: ServerDeps,
+  getNow: () => Date,
   args: CompareArgs,
 ): Promise<CallToolResult> {
   // Check cheaply validated arguments before file I/O or HTTP calls.
@@ -316,6 +317,7 @@ async function handleCompareContracts(
     rangeEnd: range.end,
     contracts: args.contracts,
     eleringSlots,
+    quotedAt: getNow(),
   });
 
   const structuredContent = buildStructuredOutput(range, pricing, warnings);
@@ -326,12 +328,14 @@ async function handleCompareContracts(
 }
 
 export function registerCompareContracts(server: McpServer, deps: ServerDeps): void {
+  const getNow = deps.now ?? (() => new Date());
+
   server.registerTool(
     "compare_contracts",
     {
       title: "Compare Finnish electricity contracts (historical backtest)",
       description:
-        "Historical backtest (no forecasting) comparing 1 to 10 Finnish electricity contracts (spot + margin or fixed price, all terms including VAT) against metered Fingrid Datahub CSV consumption. Applies historical Finnish VAT rates to Nord Pool FI spot prices fetched from Elering (only when spot contracts are given), prorates monthly fees in Europe/Helsinki time, and ranks contracts cheapest first with yearly-equivalent differences against the current contract. Distribution network fees and electricity tax are excluded because they are the same for every retailer.",
+        "Historical backtest (no forecasting) comparing 1 to 10 Finnish electricity contracts (spot + margin or fixed price, quoted including today's VAT and re-based to historical VAT for each delivery date) against metered Fingrid Datahub CSV consumption. Applies historical Finnish VAT rates to Nord Pool FI spot prices fetched from Elering (only when spot contracts are given), prorates monthly fees in Europe/Helsinki time, and ranks contracts cheapest first with yearly-equivalent differences against the current contract. Distribution network fees and electricity tax are excluded because they are the same for every retailer.",
       inputSchema: compareContractsInputSchema,
       outputSchema: compareContractsOutputSchema,
       annotations: {
@@ -342,7 +346,7 @@ export function registerCompareContracts(server: McpServer, deps: ServerDeps): v
     },
     async (args): Promise<CallToolResult> => {
       try {
-        return await handleCompareContracts(deps, args);
+        return await handleCompareContracts(deps, getNow, args);
       } catch (error: unknown) {
         return toToolErrorResult(error);
       }

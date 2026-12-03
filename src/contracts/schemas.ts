@@ -9,8 +9,15 @@ export const spotContractSchema = z.object({
   name: z.string().trim().min(1).describe("Unique contract label (e.g. 'Current spot')."),
   marginCentsPerKwh: z
     .number()
-    .describe("Retailer margin in c/kWh including VAT (may be 0 or negative)."),
-  monthlyFeeEur: z.number().nonnegative().describe("Monthly standing fee in EUR including VAT."),
+    .describe(
+      "Retailer margin in c/kWh quoted including today's VAT (may be 0 or negative); re-based to historical VAT for each delivery date.",
+    ),
+  monthlyFeeEur: z
+    .number()
+    .nonnegative()
+    .describe(
+      "Monthly standing fee in EUR quoted including today's VAT; re-based to historical VAT for each delivery month.",
+    ),
   isCurrent: z
     .boolean()
     .optional()
@@ -20,8 +27,18 @@ export const spotContractSchema = z.object({
 export const fixedContractSchema = z.object({
   type: z.literal("fixed"),
   name: z.string().trim().min(1).describe("Unique contract label (e.g. '24-month fixed')."),
-  priceCentsPerKwh: z.number().nonnegative().describe("Fixed energy price in c/kWh including VAT."),
-  monthlyFeeEur: z.number().nonnegative().describe("Monthly standing fee in EUR including VAT."),
+  priceCentsPerKwh: z
+    .number()
+    .nonnegative()
+    .describe(
+      "Fixed energy price in c/kWh quoted including today's VAT; re-based to historical VAT for each delivery date.",
+    ),
+  monthlyFeeEur: z
+    .number()
+    .nonnegative()
+    .describe(
+      "Monthly standing fee in EUR quoted including today's VAT; re-based to historical VAT for each delivery month.",
+    ),
   isCurrent: z
     .boolean()
     .optional()
@@ -38,7 +55,7 @@ export const contractsInputSchema = z
   .min(MIN_CONTRACTS)
   .max(MAX_CONTRACTS)
   .describe(
-    "1 to 10 Finnish electricity contracts (spot + margin or fixed price), all prices including VAT.",
+    "1 to 10 Finnish electricity contracts (spot + margin or fixed price), quoted including today's VAT and re-based to historical VAT for each delivery date.",
   );
 
 export type SpotContractInput = z.infer<typeof spotContractSchema>;
