@@ -6,7 +6,7 @@ export const DATAHUB_CSV_HEADER =
   "Mittauspisteen tunnus;Tuotteen tyyppi;Resoluutio;Yksikkötyyppi;Lukeman tyyppi;Alkuaika;Määrä;Laatu";
 
 const EXPECTED_COLUMNS = DATAHUB_CSV_HEADER.split(";");
-const DECIMAL_NUMBER_PATTERN = /^\d+(?:[.,]\d+)?$/;
+const DECIMAL_NUMBER_PATTERN = /^-?\d+(?:[.,]\d+)?$/;
 
 export const RESOLUTIONS = ["PT15M", "PT1H"] as const;
 export type Resolution = (typeof RESOLUTIONS)[number];
@@ -41,15 +41,6 @@ function stripBom(text: string): string {
 
 function parseKwh(raw: string, lineNumber: number): number {
   const trimmed = raw.trim();
-  if (trimmed.startsWith("-") && DECIMAL_NUMBER_PATTERN.test(trimmed.slice(1))) {
-    const parsed = Number(trimmed.replace(",", "."));
-    if (parsed < 0) {
-      throw new ConsumptionError(
-        `Negative quantity "${trimmed}" on line ${String(lineNumber)}: only consumption exports are supported (this looks like production or export data).`,
-      );
-    }
-    return 0;
-  }
   if (!DECIMAL_NUMBER_PATTERN.test(trimmed)) {
     throw new ConsumptionError(
       `Invalid consumption quantity "${trimmed}" on line ${String(lineNumber)}: expected a decimal number using "." or ",".`,
@@ -61,7 +52,12 @@ function parseKwh(raw: string, lineNumber: number): number {
       `Invalid consumption quantity "${trimmed}" on line ${String(lineNumber)}: value is not finite.`,
     );
   }
-  return parsed;
+  if (parsed < 0) {
+    throw new ConsumptionError(
+      `Negative quantity "${trimmed}" on line ${String(lineNumber)}: only consumption exports are supported (this looks like production or export data).`,
+    );
+  }
+  return parsed === 0 ? 0 : parsed;
 }
 
 function parseRowTimestampMs(raw: string, lineNumber: number): number {
