@@ -1,8 +1,8 @@
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { ConsumptionError } from "../consumption/errors.js";
-import { BacktestInputError } from "../contracts/errors.js";
-import { EleringError } from "../elering/errors.js";
-import { RangeValidationError } from "../prices/range.js";
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
+import { ConsumptionError } from '../consumption/errors.js'
+import { BacktestInputError } from '../contracts/errors.js'
+import { EleringError } from '../elering/errors.js'
+import { RangeValidationError } from '../prices/range.js'
 
 export function toToolErrorResult(error: unknown): CallToolResult {
   if (
@@ -13,8 +13,8 @@ export function toToolErrorResult(error: unknown): CallToolResult {
   ) {
     return {
       isError: true,
-      content: [{ type: "text", text: error.message }],
-    };
+      content: [{ type: 'text', text: error.message }]
+    }
   }
-  throw error;
+  throw error
 }

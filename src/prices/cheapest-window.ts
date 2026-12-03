@@ -1,21 +1,21 @@
-import type { EleringSlot } from "../elering/schemas.js";
+import type { EleringSlot } from '../elering/schemas.js'
 import {
+  eleringSlotDurationMs,
   SLOT_DURATION_MINUTES,
   SLOT_DURATION_MS,
-  SLOT_DURATION_SECONDS,
-  eleringSlotDurationMs,
-} from "../elering/slots.js";
-import { formatAveragePricePoint, toHundredths } from "./format.js";
+  SLOT_DURATION_SECONDS
+} from '../elering/slots.js'
+import { formatAveragePricePoint, toHundredths } from './format.js'
 
-export const MIN_WINDOW_MINUTES = SLOT_DURATION_MINUTES;
-export const MAX_WINDOW_MINUTES = 1440;
+export const MIN_WINDOW_MINUTES = SLOT_DURATION_MINUTES
+export const MAX_WINDOW_MINUTES = 1440
 
 export interface CheapestWindowMatch {
-  windowStartTimestamp: number;
-  windowEndTimestamp: number;
-  averageEurPerMwh: number;
-  averageCentsPerKwh: number;
-  slots: EleringSlot[];
+  windowStartTimestamp: number
+  windowEndTimestamp: number
+  averageEurPerMwh: number
+  averageCentsPerKwh: number
+  slots: EleringSlot[]
 }
 
 function validateDurationMinutes(durationMinutes: number): number {
@@ -26,67 +26,63 @@ function validateDurationMinutes(durationMinutes: number): number {
     durationMinutes % SLOT_DURATION_MINUTES !== 0
   ) {
     throw new RangeError(
-      `durationMinutes must be a multiple of ${String(SLOT_DURATION_MINUTES)} between ${String(MIN_WINDOW_MINUTES)} and ${String(MAX_WINDOW_MINUTES)}`,
-    );
+      `durationMinutes must be a multiple of ${String(SLOT_DURATION_MINUTES)} between ${String(MIN_WINDOW_MINUTES)} and ${String(MAX_WINDOW_MINUTES)}`
+    )
   }
-  return durationMinutes / SLOT_DURATION_MINUTES;
+  return durationMinutes / SLOT_DURATION_MINUTES
 }
 
 function deduplicateSortedSlots(slots: readonly EleringSlot[]): EleringSlot[] {
-  const sorted = [...slots].sort((a, b) => a.timestamp - b.timestamp);
-  const unique: EleringSlot[] = [];
+  const sorted = [...slots].sort((a, b) => a.timestamp - b.timestamp)
+  const unique: EleringSlot[] = []
   for (const slot of sorted) {
-    const previous = unique[unique.length - 1];
+    const previous = unique[unique.length - 1]
     if (previous === undefined || slot.timestamp !== previous.timestamp) {
-      unique.push(slot);
+      unique.push(slot)
     }
   }
-  return unique;
+  return unique
 }
 
-function sumWindowHundredths(
-  slots: readonly EleringSlot[],
-  startIndex: number,
-  length: number,
-): number {
-  let sumHundredths = 0;
+function sumWindowHundredths(slots: readonly EleringSlot[], startIndex: number, length: number): number {
+  let sumHundredths = 0
   for (let i = startIndex; i < startIndex + length; i += 1) {
-    const slot = slots[i];
+    const slot = slots[i]
     if (slot !== undefined) {
-      sumHundredths += toHundredths(slot.price);
+      sumHundredths += toHundredths(slot.price)
     }
   }
-  return sumHundredths;
+  return sumHundredths
 }
 
 function locateBestWindowStart(
   slots: readonly EleringSlot[],
-  windowSize: number,
+  windowSize: number
 ): { startIndex: number; sumHundredths: number } | null {
-  let runStart = 0;
-  let best: { startIndex: number; sumHundredths: number } | null = null;
+  let runStart = 0
+  let best: { startIndex: number; sumHundredths: number } | null = null
 
   for (let i = 0; i < slots.length; i += 1) {
-    const current = slots[i];
-    const previous = i > 0 ? slots[i - 1] : undefined;
+    const current = slots[i]
+    const previous = i > 0 ? slots[i - 1] : undefined
     if (
       current !== undefined &&
       previous !== undefined &&
       current.timestamp - previous.timestamp !== SLOT_DURATION_SECONDS
     ) {
-      runStart = i;
+      runStart = i
     }
 
     if (i - runStart + 1 >= windowSize) {
-      const startIndex = i - windowSize + 1;
-      const sumHundredths = sumWindowHundredths(slots, startIndex, windowSize);
+      const startIndex = i - windowSize + 1
+      const sumHundredths = sumWindowHundredths(slots, startIndex, windowSize)
       if (best === null || sumHundredths < best.sumHundredths) {
-        best = { startIndex, sumHundredths };
+        best = { startIndex, sumHundredths }
       }
     }
   }
 
-  return best;
+  return best
 }
 
 /**
@@ -94,17 +90,17 @@ function locateBestWindowStart(
  * Post-switch 15-minute slots are returned unchanged.
  */
 export function toQuarterHourSlots(slots: readonly EleringSlot[]): EleringSlot[] {
-  const expanded: EleringSlot[] = [];
+  const expanded: EleringSlot[] = []
   for (const slot of slots) {
-    const steps = eleringSlotDurationMs(slot.timestamp) / SLOT_DURATION_MS;
+    const steps = eleringSlotDurationMs(slot.timestamp) / SLOT_DURATION_MS
     for (let i = 0; i < steps; i += 1) {
       expanded.push({
         timestamp: slot.timestamp + i * SLOT_DURATION_SECONDS,
-        price: slot.price,
-      });
+        price: slot.price
+      })
     }
   }
-  return expanded;
+  return expanded
 }
 
 /**
@@ -113,32 +109,32 @@ export function toQuarterHourSlots(slots: readonly EleringSlot[]): EleringSlot[]
  */
 export function findCheapestQuarterHourWindow(
   slots: readonly EleringSlot[],
-  durationMinutes: number,
+  durationMinutes: number
 ): CheapestWindowMatch | null {
-  const windowSize = validateDurationMinutes(durationMinutes);
-  const uniqueSlots = deduplicateSortedSlots(slots);
+  const windowSize = validateDurationMinutes(durationMinutes)
+  const uniqueSlots = deduplicateSortedSlots(slots)
   if (uniqueSlots.length < windowSize) {
-    return null;
+    return null
   }
 
-  const best = locateBestWindowStart(uniqueSlots, windowSize);
+  const best = locateBestWindowStart(uniqueSlots, windowSize)
   if (best === null) {
-    return null;
+    return null
   }
 
-  const matchedSlots = uniqueSlots.slice(best.startIndex, best.startIndex + windowSize);
-  const firstSlot = matchedSlots[0];
-  const lastSlot = matchedSlots[matchedSlots.length - 1];
+  const matchedSlots = uniqueSlots.slice(best.startIndex, best.startIndex + windowSize)
+  const firstSlot = matchedSlots[0]
+  const lastSlot = matchedSlots[matchedSlots.length - 1]
   if (firstSlot === undefined || lastSlot === undefined) {
-    return null;
+    return null
   }
 
-  const average = formatAveragePricePoint(best.sumHundredths, windowSize);
+  const average = formatAveragePricePoint(best.sumHundredths, windowSize)
   return {
     windowStartTimestamp: firstSlot.timestamp,
     windowEndTimestamp: lastSlot.timestamp + SLOT_DURATION_SECONDS,
     averageEurPerMwh: average.eurPerMwh,
     averageCentsPerKwh: average.centsPerKwh,
-    slots: matchedSlots,
-  };
+    slots: matchedSlots
+  }
 }

@@ -92,7 +92,8 @@ pnpm build
 ## Development and testing
 
 ```bash
-pnpm lint        # ESLint (strict type-checked, zero warnings)
+pnpm lint        # Biome lint, format and import-order check (zero warnings)
+pnpm format      # Apply Biome formatting and safe fixes
 pnpm typecheck   # TypeScript check across src/ and test/
 pnpm test        # Unit tests + stdio E2E tests against local fake server (no network)
 pnpm test:live   # Live stdio E2E tests against dashboard.elering.ee
