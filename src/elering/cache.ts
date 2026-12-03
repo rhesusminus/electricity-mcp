@@ -7,6 +7,7 @@ import { filterSlotsInRange } from "../prices/range.js";
 import type { EleringClient } from "./client.js";
 import { eleringSlotSchema, type EleringSlot } from "./schemas.js";
 import { listExpectedSlotStartsMs } from "./slots.js";
+import { writeStderrWarning } from "./stderr.js";
 
 const CACHE_VERSION = 2;
 const CACHE_SUBDIR = "prices";
@@ -223,9 +224,7 @@ export function createCachedEleringClient(
       return;
     }
     writeErrorReported = true;
-    const raw = error instanceof Error ? error.message : String(error);
-    const singleLine = raw.replace(/\s+/g, " ").trim();
-    process.stderr.write(`electricity-mcp: price cache write failed: ${singleLine}\n`);
+    writeStderrWarning("price cache write failed", error);
   };
 
   return {

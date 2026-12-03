@@ -313,24 +313,37 @@ describe("createEleringClient", () => {
   });
 
   it("wraps body-read failures on non-2xx responses into EleringError", async () => {
-    const fetchFn = makeFakeFetch(() => {
-      const brokenStream = new ReadableStream<Uint8Array>({
-        start(controller) {
-          controller.error(new Error("timeout reading error body"));
-        },
-      });
-      return new Response(brokenStream, { status: 502 });
-    });
-    const client = createEleringClient({
-      fetch: fetchFn,
-      baseUrl: "https://example.test/api",
-      retryDelayMs: 0,
+    const stderrLines: string[] = [];
+    const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+      stderrLines.push(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"));
+      return true;
     });
 
-    await expect(client.getCurrentPrice()).rejects.toMatchObject({
-      name: "EleringError",
-      status: 502,
-      messages: ["Failed to read response body: timeout reading error body"],
-    });
+    try {
+      const fetchFn = makeFakeFetch(() => {
+        const brokenStream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.error(new Error("timeout reading error body"));
+          },
+        });
+        return new Response(brokenStream, { status: 502 });
+      });
+      const client = createEleringClient({
+        fetch: fetchFn,
+        baseUrl: "https://example.test/api",
+        retryDelayMs: 0,
+      });
+
+      await expect(client.getCurrentPrice()).rejects.toMatchObject({
+        name: "EleringError",
+        status: 502,
+        messages: ["Failed to read response body: timeout reading error body"],
+      });
+      expect(stderrLines).toEqual([
+        "electricity-mcp: failed to cancel retryable response body: timeout reading error body\n",
+      ]);
+    } finally {
+      stderrSpy.mockRestore();
+    }
   });
 });

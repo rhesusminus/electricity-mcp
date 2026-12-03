@@ -6,6 +6,7 @@ import {
   eleringPricesResponseSchema,
   type EleringSlot,
 } from "./schemas.js";
+import { writeStderrWarning } from "./stderr.js";
 
 export const DEFAULT_ELERING_BASE_URL = "https://dashboard.elering.ee/api";
 export const DEFAULT_TIMEOUT_MS = 10_000;
@@ -98,11 +99,7 @@ async function cancelRetryableBody(response: Response): Promise<void> {
     await response.body?.cancel();
   } catch (error: unknown) {
     // Safe to continue: this failed response is being discarded before retrying the request.
-    const raw = error instanceof Error ? error.message : String(error);
-    const singleLine = raw.replace(/\s+/g, " ").trim();
-    process.stderr.write(
-      `electricity-mcp: failed to cancel retryable response body: ${singleLine}\n`,
-    );
+    writeStderrWarning("failed to cancel retryable response body", error);
   }
 }
 
