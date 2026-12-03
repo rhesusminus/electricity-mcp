@@ -1,26 +1,26 @@
-import { getLocalMidnight } from "../prices/range.js";
-import { HELSINKI_TZ } from "../prices/timezone.js";
+import { getLocalMidnight } from '../prices/range.js'
+import { HELSINKI_TZ } from '../prices/timezone.js'
 
 export interface VatPeriod {
   /** Inclusive start date in Europe/Helsinki (YYYY-MM-DD), or null for earliest period. */
-  fromDate: string | null;
+  fromDate: string | null
   /** Inclusive UTC timestamp (ms) where this rate starts, or -Infinity for earliest period. */
-  startMs: number;
+  startMs: number
   /** Finnish VAT rate as a decimal (e.g. 0.255 for 25.5%). */
-  rate: number;
+  rate: number
 }
 
 function parseHelsinkiDateStartMs(dateStr: string): number {
-  const [yearStr, monthStr, dayStr] = dateStr.split("-");
-  return getLocalMidnight(Number(yearStr), Number(monthStr), Number(dayStr), HELSINKI_TZ).getTime();
+  const [yearStr, monthStr, dayStr] = dateStr.split('-')
+  return getLocalMidnight(Number(yearStr), Number(monthStr), Number(dayStr), HELSINKI_TZ).getTime()
 }
 
 function makeVatPeriod(fromDate: string | null, rate: number): VatPeriod {
   return {
     fromDate,
     startMs: fromDate === null ? Number.NEGATIVE_INFINITY : parseHelsinkiDateStartMs(fromDate),
-    rate,
-  };
+    rate
+  }
 }
 
 /**
@@ -32,23 +32,23 @@ function makeVatPeriod(fromDate: string | null, rate: number): VatPeriod {
  */
 export const FI_VAT_PERIODS: readonly VatPeriod[] = [
   makeVatPeriod(null, 0.24),
-  makeVatPeriod("2022-12-01", 0.1),
-  makeVatPeriod("2023-05-01", 0.24),
-  makeVatPeriod("2024-09-01", 0.255),
-];
+  makeVatPeriod('2022-12-01', 0.1),
+  makeVatPeriod('2023-05-01', 0.24),
+  makeVatPeriod('2024-09-01', 0.255)
+]
 
 export function vatRateAtMs(timestampMs: number): number {
   if (!Number.isFinite(timestampMs)) {
-    throw new Error(`VAT lookup needs a finite timestamp, got ${String(timestampMs)}.`);
+    throw new Error(`VAT lookup needs a finite timestamp, got ${String(timestampMs)}.`)
   }
   // The first period starts at -Infinity, so every finite timestamp has a match.
-  const period = FI_VAT_PERIODS.findLast((candidate) => timestampMs >= candidate.startMs);
+  const period = FI_VAT_PERIODS.findLast((candidate) => timestampMs >= candidate.startMs)
   if (period === undefined) {
-    throw new Error("FI_VAT_PERIODS must start with a period from -Infinity.");
+    throw new Error('FI_VAT_PERIODS must start with a period from -Infinity.')
   }
-  return period.rate;
+  return period.rate
 }
 
 export function vatRateAt(date: Date): number {
-  return vatRateAtMs(date.getTime());
+  return vatRateAtMs(date.getTime())
 }

@@ -1,1 +1,1 @@
-export const HELSINKI_TZ = "Europe/Helsinki";
+export const HELSINKI_TZ = 'Europe/Helsinki'

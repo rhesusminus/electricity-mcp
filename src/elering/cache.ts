@@ -1,185 +1,175 @@
-import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
-import { z } from "zod";
-import { filterSlotsInRange } from "../prices/range.js";
-import type { EleringClient } from "./client.js";
-import { eleringSlotSchema, type EleringSlot } from "./schemas.js";
-import { listExpectedSlotStartsMs } from "./slots.js";
-import { writeStderrWarning } from "./stderr.js";
+import { randomUUID } from 'node:crypto'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { isAbsolute, join } from 'node:path'
+import { z } from 'zod'
+import { filterSlotsInRange } from '../prices/range.js'
+import type { EleringClient } from './client.js'
+import { type EleringSlot, eleringSlotSchema } from './schemas.js'
+import { listExpectedSlotStartsMs } from './slots.js'
+import { writeStderrWarning } from './stderr.js'
 
-const CACHE_VERSION = 2;
-const CACHE_SUBDIR = "prices";
-const CACHE_APP_DIR = "electricity-mcp";
-const DAY_MS = 24 * 60 * 60 * 1000;
+const CACHE_VERSION = 2
+const CACHE_SUBDIR = 'prices'
+const CACHE_APP_DIR = 'electricity-mcp'
+const DAY_MS = 24 * 60 * 60 * 1000
 // A Helsinki calendar month spans 30-31 local days and touches up to 32 UTC days
 // (due to the UTC+2/+3 offset), so 32 lets a cold month fetch in one request.
-const MAX_FETCH_RUN_DAYS = 32;
+const MAX_FETCH_RUN_DAYS = 32
 
 const cacheFileSchema = z.object({
   version: z.literal(CACHE_VERSION),
   day: z.string(),
-  slots: z.array(eleringSlotSchema),
-});
+  slots: z.array(eleringSlotSchema)
+})
 
 interface UtcDay {
-  isoDate: string;
-  startMs: number;
-  endMs: number;
+  isoDate: string
+  startMs: number
+  endMs: number
 }
 
 export interface CachedEleringClientOptions {
-  cacheDir: string;
-  now: () => Date;
+  cacheDir: string
+  now: () => Date
 }
 
-export function resolveCacheDir(
-  env: Readonly<Record<string, string | undefined>> = process.env,
-): string {
-  const override = env["ELECTRICITY_MCP_CACHE_DIR"];
+export function resolveCacheDir(env: Readonly<Record<string, string | undefined>> = process.env): string {
+  const override = env.ELECTRICITY_MCP_CACHE_DIR
   if (override !== undefined && override.length > 0) {
     if (!isAbsolute(override)) {
-      throw new Error(`ELECTRICITY_MCP_CACHE_DIR must be an absolute path, got "${override}"`);
+      throw new Error(`ELECTRICITY_MCP_CACHE_DIR must be an absolute path, got "${override}"`)
     }
-    return override;
+    return override
   }
 
-  const xdgCacheHome = env["XDG_CACHE_HOME"];
+  const xdgCacheHome = env.XDG_CACHE_HOME
   if (xdgCacheHome !== undefined && xdgCacheHome.length > 0 && isAbsolute(xdgCacheHome)) {
-    return join(xdgCacheHome, CACHE_APP_DIR);
+    return join(xdgCacheHome, CACHE_APP_DIR)
   }
 
-  return join(homedir(), ".cache", CACHE_APP_DIR);
+  return join(homedir(), '.cache', CACHE_APP_DIR)
 }
 
 function utcDayStartMs(timestampMs: number): number {
-  return Math.floor(timestampMs / DAY_MS) * DAY_MS;
+  return Math.floor(timestampMs / DAY_MS) * DAY_MS
 }
 
 function listUtcDays(startMs: number, endMs: number): UtcDay[] {
-  const firstDayStart = utcDayStartMs(startMs);
-  const lastDayStart = utcDayStartMs(endMs);
-  const days: UtcDay[] = [];
+  const firstDayStart = utcDayStartMs(startMs)
+  const lastDayStart = utcDayStartMs(endMs)
+  const days: UtcDay[] = []
 
   for (let dayStart = firstDayStart; dayStart <= lastDayStart; dayStart += DAY_MS) {
     days.push({
       isoDate: new Date(dayStart).toISOString().slice(0, 10),
       startMs: dayStart,
-      endMs: dayStart + DAY_MS,
-    });
+      endMs: dayStart + DAY_MS
+    })
   }
-  return days;
+  return days
 }
 
 function isCompleteDay(slots: readonly EleringSlot[], dayStartMs: number): boolean {
-  const expectedStartsMs = listExpectedSlotStartsMs(dayStartMs, dayStartMs + DAY_MS);
+  const expectedStartsMs = listExpectedSlotStartsMs(dayStartMs, dayStartMs + DAY_MS)
   if (slots.length !== expectedStartsMs.length) {
-    return false;
+    return false
   }
   for (let i = 0; i < expectedStartsMs.length; i += 1) {
-    const slot = slots[i];
+    const slot = slots[i]
     if (slot === undefined || slot.timestamp * 1000 !== expectedStartsMs[i]) {
-      return false;
+      return false
     }
   }
-  return true;
+  return true
 }
 
-function sliceAndSortDay(
-  slots: readonly EleringSlot[],
-  startMs: number,
-  endMs: number,
-): EleringSlot[] {
-  return filterSlotsInRange(slots, new Date(startMs), new Date(endMs));
+function sliceAndSortDay(slots: readonly EleringSlot[], startMs: number, endMs: number): EleringSlot[] {
+  return filterSlotsInRange(slots, new Date(startMs), new Date(endMs))
 }
 
 function groupMissRuns(missedDays: readonly UtcDay[]): UtcDay[][] {
-  const runs: UtcDay[][] = [];
-  let current: UtcDay[] = [];
+  const runs: UtcDay[][] = []
+  let current: UtcDay[] = []
 
   for (const day of missedDays) {
-    const prev = current[current.length - 1];
+    const prev = current[current.length - 1]
     if (prev !== undefined && prev.endMs === day.startMs && current.length < MAX_FETCH_RUN_DAYS) {
-      current.push(day);
+      current.push(day)
     } else {
-      current = [day];
-      runs.push(current);
+      current = [day]
+      runs.push(current)
     }
   }
-  return runs;
+  return runs
 }
 
 function mergeAndFilterPrices(
   chunks: readonly (readonly EleringSlot[])[],
   startMs: number,
-  endMs: number,
+  endMs: number
 ): EleringSlot[] {
-  const merged: EleringSlot[] = [];
+  const merged: EleringSlot[] = []
   for (const chunk of chunks) {
     for (const slot of chunk) {
-      const slotMs = slot.timestamp * 1000;
+      const slotMs = slot.timestamp * 1000
       if (slotMs >= startMs && slotMs <= endMs) {
-        merged.push(slot);
+        merged.push(slot)
       }
     }
   }
-  merged.sort((a, b) => a.timestamp - b.timestamp);
-  return merged;
+  merged.sort((a, b) => a.timestamp - b.timestamp)
+  return merged
 }
 
 async function readDayCache(pricesDir: string, day: UtcDay): Promise<EleringSlot[] | null> {
-  const filePath = join(pricesDir, `${day.isoDate}.json`);
-  let raw: string;
+  const filePath = join(pricesDir, `${day.isoDate}.json`)
+  let raw: string
   try {
-    raw = await readFile(filePath, "utf8");
+    raw = await readFile(filePath, 'utf8')
   } catch {
     // Missing or unreadable cache file is treated as a cache miss.
-    return null;
+    return null
   }
 
-  let parsedJson: unknown;
+  let parsedJson: unknown
   try {
-    parsedJson = JSON.parse(raw);
+    parsedJson = JSON.parse(raw)
   } catch {
     // Corrupt JSON is treated as a cache miss and overwritten on fetch.
-    return null;
+    return null
   }
 
-  const parsed = cacheFileSchema.safeParse(parsedJson);
+  const parsed = cacheFileSchema.safeParse(parsedJson)
   if (!parsed.success || parsed.data.day !== day.isoDate) {
-    return null;
+    return null
   }
   if (!isCompleteDay(parsed.data.slots, day.startMs)) {
-    return null;
+    return null
   }
-  return parsed.data.slots;
+  return parsed.data.slots
 }
 
-async function writeDayCache(
-  pricesDir: string,
-  day: UtcDay,
-  slots: readonly EleringSlot[],
-): Promise<void> {
-  await mkdir(pricesDir, { recursive: true });
-  const targetPath = join(pricesDir, `${day.isoDate}.json`);
-  const tempPath = join(pricesDir, `.${day.isoDate}.${String(process.pid)}.${randomUUID()}.tmp`);
+async function writeDayCache(pricesDir: string, day: UtcDay, slots: readonly EleringSlot[]): Promise<void> {
+  await mkdir(pricesDir, { recursive: true })
+  const targetPath = join(pricesDir, `${day.isoDate}.json`)
+  const tempPath = join(pricesDir, `.${day.isoDate}.${String(process.pid)}.${randomUUID()}.tmp`)
   const payload = JSON.stringify({
     version: CACHE_VERSION,
     day: day.isoDate,
-    slots,
-  });
+    slots
+  })
 
   try {
-    await writeFile(tempPath, payload, "utf8");
-    await rename(tempPath, targetPath);
+    await writeFile(tempPath, payload, 'utf8')
+    await rename(tempPath, targetPath)
   } catch (error: unknown) {
     try {
-      await rm(tempPath, { force: true });
+      await rm(tempPath, { force: true })
     } catch {
       // Best-effort temp file cleanup; the original write/rename error is rethrown below.
     }
-    throw error;
+    throw error
   }
 }
 
@@ -187,87 +177,84 @@ async function fetchAndCacheMissRun(
   inner: EleringClient,
   pricesDir: string,
   run: readonly UtcDay[],
-  reportWriteError: (error: unknown) => void,
+  reportWriteError: (error: unknown) => void
 ): Promise<EleringSlot[][]> {
-  const firstDay = run[0];
-  const lastDay = run[run.length - 1];
+  const firstDay = run[0]
+  const lastDay = run[run.length - 1]
   if (firstDay === undefined || lastDay === undefined) {
-    return [];
+    return []
   }
 
-  const fetched = await inner.getPrices(new Date(firstDay.startMs), new Date(lastDay.endMs - 1));
-  const results: EleringSlot[][] = [];
+  const fetched = await inner.getPrices(new Date(firstDay.startMs), new Date(lastDay.endMs - 1))
+  const results: EleringSlot[][] = []
 
   for (const day of run) {
-    const daySlots = sliceAndSortDay(fetched, day.startMs, day.endMs);
-    results.push(daySlots);
+    const daySlots = sliceAndSortDay(fetched, day.startMs, day.endMs)
+    results.push(daySlots)
     if (isCompleteDay(daySlots, day.startMs)) {
       try {
-        await writeDayCache(pricesDir, day, daySlots);
+        await writeDayCache(pricesDir, day, daySlots)
       } catch (error: unknown) {
-        reportWriteError(error);
+        reportWriteError(error)
       }
     }
   }
-  return results;
+  return results
 }
 
-export function createCachedEleringClient(
-  inner: EleringClient,
-  options: CachedEleringClientOptions,
-): EleringClient {
-  const pricesDir = join(options.cacheDir, CACHE_SUBDIR);
-  let writeErrorReported = false;
+export function createCachedEleringClient(inner: EleringClient, options: CachedEleringClientOptions): EleringClient {
+  const pricesDir = join(options.cacheDir, CACHE_SUBDIR)
+  let writeErrorReported = false
 
   const reportWriteError = (error: unknown): void => {
     if (writeErrorReported) {
-      return;
+      return
     }
-    writeErrorReported = true;
-    writeStderrWarning("price cache write failed", error);
-  };
+    writeErrorReported = true
+    writeStderrWarning('price cache write failed', error)
+  }
 
   return {
     getCurrentPrice(): Promise<EleringSlot> {
-      return inner.getCurrentPrice();
+      return inner.getCurrentPrice()
     },
 
     async getPrices(start: Date, end: Date): Promise<EleringSlot[]> {
-      const startMs = start.getTime();
-      const endMs = end.getTime();
+      const startMs = start.getTime()
+      const endMs = end.getTime()
       if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || startMs > endMs) {
-        return inner.getPrices(start, end);
+        return inner.getPrices(start, end)
       }
 
-      const nowMs = options.now().getTime();
-      const allDays = listUtcDays(startMs, endMs);
-      const pastDays = allDays.filter((day) => day.endMs <= nowMs);
-      const liveDays = allDays.filter((day) => day.endMs > nowMs);
+      const nowMs = options.now().getTime()
+      const allDays = listUtcDays(startMs, endMs)
+      const pastDays = allDays.filter((day) => day.endMs <= nowMs)
+      const liveDays = allDays.filter((day) => day.endMs > nowMs)
 
-      const chunks: EleringSlot[][] = [];
-      const missedDays: UtcDay[] = [];
+      const chunks: EleringSlot[][] = []
+      const missedDays: UtcDay[] = []
 
       for (const day of pastDays) {
-        const cached = await readDayCache(pricesDir, day);
+        const cached = await readDayCache(pricesDir, day)
         if (cached !== null) {
-          chunks.push(cached);
+          chunks.push(cached)
         } else {
-          missedDays.push(day);
+          missedDays.push(day)
         }
       }
 
       for (const run of groupMissRuns(missedDays)) {
-        const fetchedDays = await fetchAndCacheMissRun(inner, pricesDir, run, reportWriteError);
-        chunks.push(...fetchedDays);
+        const fetchedDays = await fetchAndCacheMissRun(inner, pricesDir, run, reportWriteError)
+        chunks.push(...fetchedDays)
       }
 
-      const firstLiveDay = liveDays[0];
+      const firstLiveDay = liveDays[0]
       if (firstLiveDay !== undefined) {
-        const liveStartMs = Math.max(startMs, firstLiveDay.startMs);
-        chunks.push(await inner.getPrices(new Date(liveStartMs), end));
+        const liveStartMs = Math.max(startMs, firstLiveDay.startMs)
+        chunks.push(await inner.getPrices(new Date(liveStartMs), end))
       }
 
-      return mergeAndFilterPrices(chunks, startMs, endMs);
-    },
-  };
+      return mergeAndFilterPrices(chunks, startMs, endMs)
+    }
+  }
 }

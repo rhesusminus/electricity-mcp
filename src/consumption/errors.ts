@@ -1,6 +1,6 @@
 export class ConsumptionError extends Error {
   constructor(message: string, options?: ErrorOptions) {
-    super(message, options);
-    this.name = "ConsumptionError";
+    super(message, options)
+    this.name = 'ConsumptionError'
   }
 }

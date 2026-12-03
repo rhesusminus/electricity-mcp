@@ -1,144 +1,128 @@
-import { z } from "zod";
-import type { EleringSlot } from "../elering/schemas.js";
-import { listExpectedSlotStartsMs } from "../elering/slots.js";
-import { formatYearMonth, getLocalDateTimeParts } from "./format.js";
-import { HELSINKI_TZ } from "./timezone.js";
+import { z } from 'zod'
+import type { EleringSlot } from '../elering/schemas.js'
+import { listExpectedSlotStartsMs } from '../elering/slots.js'
+import { formatYearMonth, getLocalDateTimeParts } from './format.js'
+import { HELSINKI_TZ } from './timezone.js'
 
-export const MAX_RANGE_DAYS = 7;
-export const MAX_RANGE_MS = MAX_RANGE_DAYS * 24 * 60 * 60 * 1000;
+export const MAX_RANGE_DAYS = 7
+export const MAX_RANGE_MS = MAX_RANGE_DAYS * 24 * 60 * 60 * 1000
 
-const isoDateTimeWithOffsetSchema = z.iso.datetime({ offset: true });
+const isoDateTimeWithOffsetSchema = z.iso.datetime({ offset: true })
 
 export class RangeValidationError extends Error {
   constructor(message: string) {
-    super(message);
-    this.name = "RangeValidationError";
+    super(message)
+    this.name = 'RangeValidationError'
   }
 }
 
 export interface TimeRange {
-  start: Date;
-  end: Date;
+  start: Date
+  end: Date
 }
 
 export interface ResolveTimeRangeOptions {
-  start?: string | undefined;
-  end?: string | undefined;
-  defaultStart: Date;
-  defaultEnd: Date;
-  maxSpanMs?: number | undefined;
+  start?: string | undefined
+  end?: string | undefined
+  defaultStart: Date
+  defaultEnd: Date
+  maxSpanMs?: number | undefined
 }
 
 export function parseIsoDateTime(value: string, fieldName: string): Date {
-  const parsed = isoDateTimeWithOffsetSchema.safeParse(value);
+  const parsed = isoDateTimeWithOffsetSchema.safeParse(value)
   if (!parsed.success) {
     throw new RangeValidationError(
-      `Invalid ${fieldName} "${value}": must be an ISO-8601 date-time with timezone offset (e.g. "2026-11-28T00:00:00+02:00" or "2026-11-27T22:00:00Z").`,
-    );
+      `Invalid ${fieldName} "${value}": must be an ISO-8601 date-time with timezone offset (e.g. "2026-11-28T00:00:00+02:00" or "2026-11-27T22:00:00Z").`
+    )
   }
-  const timestamp = Date.parse(parsed.data);
+  const timestamp = Date.parse(parsed.data)
   if (!Number.isFinite(timestamp)) {
-    throw new RangeValidationError(
-      `Invalid ${fieldName} "${value}": could not be parsed as a date.`,
-    );
+    throw new RangeValidationError(`Invalid ${fieldName} "${value}": could not be parsed as a date.`)
   }
-  return new Date(timestamp);
+  return new Date(timestamp)
 }
 
-export function validateTimeRange(
-  start: Date,
-  end: Date,
-  maxSpanMs: number = MAX_RANGE_MS,
-): TimeRange {
-  const startMs = start.getTime();
-  const endMs = end.getTime();
+export function validateTimeRange(start: Date, end: Date, maxSpanMs: number = MAX_RANGE_MS): TimeRange {
+  const startMs = start.getTime()
+  const endMs = end.getTime()
   if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) {
-    throw new RangeValidationError("Start and end must be valid dates.");
+    throw new RangeValidationError('Start and end must be valid dates.')
   }
   if (startMs >= endMs) {
     throw new RangeValidationError(
-      `Invalid time range: start (${start.toISOString()}) must be earlier than end (${end.toISOString()}).`,
-    );
+      `Invalid time range: start (${start.toISOString()}) must be earlier than end (${end.toISOString()}).`
+    )
   }
-  const spanMs = endMs - startMs;
+  const spanMs = endMs - startMs
   if (spanMs > maxSpanMs) {
-    const maxDays = maxSpanMs / (24 * 60 * 60 * 1000);
-    throw new RangeValidationError(
-      `Time range exceeds maximum allowed span of ${String(maxDays)} days.`,
-    );
+    const maxDays = maxSpanMs / (24 * 60 * 60 * 1000)
+    throw new RangeValidationError(`Time range exceeds maximum allowed span of ${String(maxDays)} days.`)
   }
-  return { start, end };
+  return { start, end }
 }
 
 export function resolveTimeRange(options: ResolveTimeRangeOptions): TimeRange {
-  const start =
-    options.start !== undefined ? parseIsoDateTime(options.start, "start") : options.defaultStart;
-  const end = options.end !== undefined ? parseIsoDateTime(options.end, "end") : options.defaultEnd;
-  return validateTimeRange(start, end, options.maxSpanMs ?? MAX_RANGE_MS);
+  const start = options.start !== undefined ? parseIsoDateTime(options.start, 'start') : options.defaultStart
+  const end = options.end !== undefined ? parseIsoDateTime(options.end, 'end') : options.defaultEnd
+  return validateTimeRange(start, end, options.maxSpanMs ?? MAX_RANGE_MS)
 }
 
 /**
  * Count the number of expected Elering price slots starting in the half-open interval `[start, end)`.
  */
 export function countExpectedSlots(start: Date, end: Date): number {
-  return listExpectedSlotStartsMs(start.getTime(), end.getTime()).length;
+  return listExpectedSlotStartsMs(start.getTime(), end.getTime()).length
 }
 
 /**
  * Convert a half-open `[start, end)` upper bound into Elering's inclusive `end` parameter.
  */
 export function toInclusiveApiEnd(exclusiveEnd: Date): Date {
-  return new Date(exclusiveEnd.getTime() - 1);
+  return new Date(exclusiveEnd.getTime() - 1)
 }
 
 function getTimeZoneOffsetMs(utcDate: Date, timeZone: string): number {
-  const parts = getLocalDateTimeParts(utcDate, timeZone);
-  const localAsUtcMs = Date.UTC(
-    parts.year,
-    parts.month - 1,
-    parts.day,
-    parts.hour,
-    parts.minute,
-    parts.second,
-  );
-  const flooredUtcMs = Math.floor(utcDate.getTime() / 1000) * 1000;
-  return localAsUtcMs - flooredUtcMs;
+  const parts = getLocalDateTimeParts(utcDate, timeZone)
+  const localAsUtcMs = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second)
+  const flooredUtcMs = Math.floor(utcDate.getTime() / 1000) * 1000
+  return localAsUtcMs - flooredUtcMs
 }
 
 export interface LocalMonthWindow {
-  month: string;
-  year: number;
-  monthNumber: number;
-  start: Date;
-  end: Date;
-  daysInMonth: number;
+  month: string
+  year: number
+  monthNumber: number
+  start: Date
+  end: Date
+  daysInMonth: number
 }
 
 export function getLocalMidnight(year: number, month: number, day: number, timeZone: string): Date {
-  const utcGuessMs = Date.UTC(year, month - 1, day, 0, 0, 0, 0);
-  const initialOffsetMs = getTimeZoneOffsetMs(new Date(utcGuessMs), timeZone);
-  const candidateMs = utcGuessMs - initialOffsetMs;
-  const refinedOffsetMs = getTimeZoneOffsetMs(new Date(candidateMs), timeZone);
-  return new Date(utcGuessMs - refinedOffsetMs);
+  const utcGuessMs = Date.UTC(year, month - 1, day, 0, 0, 0, 0)
+  const initialOffsetMs = getTimeZoneOffsetMs(new Date(utcGuessMs), timeZone)
+  const candidateMs = utcGuessMs - initialOffsetMs
+  const refinedOffsetMs = getTimeZoneOffsetMs(new Date(candidateMs), timeZone)
+  return new Date(utcGuessMs - refinedOffsetMs)
 }
 
 export function getLocalDayStart(referenceDate: Date, timeZone: string, dayOffset = 0): Date {
-  const local = getLocalDateTimeParts(referenceDate, timeZone);
-  const shiftedCalendar = new Date(Date.UTC(local.year, local.month - 1, local.day + dayOffset));
+  const local = getLocalDateTimeParts(referenceDate, timeZone)
+  const shiftedCalendar = new Date(Date.UTC(local.year, local.month - 1, local.day + dayOffset))
   return getLocalMidnight(
     shiftedCalendar.getUTCFullYear(),
     shiftedCalendar.getUTCMonth() + 1,
     shiftedCalendar.getUTCDate(),
-    timeZone,
-  );
+    timeZone
+  )
 }
 
 export function getLocalMonthStart(year: number, month: number, timeZone: string): Date {
-  return getLocalMidnight(year, month, 1, timeZone);
+  return getLocalMidnight(year, month, 1, timeZone)
 }
 
 export function getDaysInMonth(year: number, month: number): number {
-  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return new Date(Date.UTC(year, month, 0)).getUTCDate()
 }
 
 /**
@@ -146,32 +130,32 @@ export function getDaysInMonth(year: number, month: number): number {
  */
 export function listLocalMonths(start: Date, end: Date, timeZone: string): LocalMonthWindow[] {
   if (start.getTime() >= end.getTime()) {
-    return [];
+    return []
   }
-  const startParts = getLocalDateTimeParts(start, timeZone);
-  let year = startParts.year;
-  let monthNumber = startParts.month;
-  let monthStart = getLocalMonthStart(year, monthNumber, timeZone);
-  const windows: LocalMonthWindow[] = [];
+  const startParts = getLocalDateTimeParts(start, timeZone)
+  let year = startParts.year
+  let monthNumber = startParts.month
+  let monthStart = getLocalMonthStart(year, monthNumber, timeZone)
+  const windows: LocalMonthWindow[] = []
 
   while (monthStart.getTime() < end.getTime()) {
-    const nextYear = monthNumber === 12 ? year + 1 : year;
-    const nextMonth = monthNumber === 12 ? 1 : monthNumber + 1;
-    const monthEnd = getLocalMonthStart(nextYear, nextMonth, timeZone);
+    const nextYear = monthNumber === 12 ? year + 1 : year
+    const nextMonth = monthNumber === 12 ? 1 : monthNumber + 1
+    const monthEnd = getLocalMonthStart(nextYear, nextMonth, timeZone)
     windows.push({
       month: formatYearMonth(year, monthNumber),
       year,
       monthNumber,
       start: monthStart,
       end: monthEnd,
-      daysInMonth: getDaysInMonth(year, monthNumber),
-    });
-    year = nextYear;
-    monthNumber = nextMonth;
-    monthStart = monthEnd;
+      daysInMonth: getDaysInMonth(year, monthNumber)
+    })
+    year = nextYear
+    monthNumber = nextMonth
+    monthStart = monthEnd
   }
 
-  return windows;
+  return windows
 }
 
 /**
@@ -180,32 +164,28 @@ export function listLocalMonths(start: Date, end: Date, timeZone: string): Local
 export function getDefaultPricesRange(now: Date): TimeRange {
   return {
     start: getLocalDayStart(now, HELSINKI_TZ, 0),
-    end: getLocalDayStart(now, HELSINKI_TZ, 2),
-  };
+    end: getLocalDayStart(now, HELSINKI_TZ, 2)
+  }
 }
 
 /**
  * Upper bound covering all published day-ahead prices (through tomorrow 23:45 CET / 00:45 EET day+2).
  */
 export function getPublishedHorizonEnd(now: Date): Date {
-  const endOfTomorrow = getLocalDayStart(now, HELSINKI_TZ, 2);
-  return new Date(endOfTomorrow.getTime() + 2 * 60 * 60 * 1000);
+  const endOfTomorrow = getLocalDayStart(now, HELSINKI_TZ, 2)
+  return new Date(endOfTomorrow.getTime() + 2 * 60 * 60 * 1000)
 }
 
 /**
  * Filter slots to the half-open interval `[start, end)` and sort chronologically.
  */
-export function filterSlotsInRange(
-  slots: readonly EleringSlot[],
-  start: Date,
-  end: Date,
-): EleringSlot[] {
-  const startMs = start.getTime();
-  const endMs = end.getTime();
+export function filterSlotsInRange(slots: readonly EleringSlot[], start: Date, end: Date): EleringSlot[] {
+  const startMs = start.getTime()
+  const endMs = end.getTime()
   return slots
     .filter((slot) => {
-      const slotMs = slot.timestamp * 1000;
-      return slotMs >= startMs && slotMs < endMs;
+      const slotMs = slot.timestamp * 1000
+      return slotMs >= startMs && slotMs < endMs
     })
-    .sort((a, b) => a.timestamp - b.timestamp);
+    .sort((a, b) => a.timestamp - b.timestamp)
 }

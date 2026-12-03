@@ -1,24 +1,24 @@
-import { z } from "zod";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { RESOLUTIONS, type ConsumptionRow } from "../consumption/datahub-csv.js";
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
+import { z } from 'zod'
+import { type ConsumptionRow, RESOLUTIONS } from '../consumption/datahub-csv.js'
 import {
+  type ConsumptionGap,
   consumptionFilesInputSchema,
   findConsumptionGaps,
-  loadConsumptionFiles,
-  type ConsumptionGap,
   type LoadedConsumption,
-} from "../consumption/load.js";
-import { formatLocalDateTime, roundKwh } from "../prices/format.js";
-import { listLocalMonths, type LocalMonthWindow } from "../prices/range.js";
-import { HELSINKI_TZ } from "../prices/timezone.js";
-import { toToolErrorResult } from "./errors.js";
+  loadConsumptionFiles
+} from '../consumption/load.js'
+import { formatLocalDateTime, roundKwh } from '../prices/format.js'
+import { type LocalMonthWindow, listLocalMonths } from '../prices/range.js'
+import { HELSINKI_TZ } from '../prices/timezone.js'
+import { toToolErrorResult } from './errors.js'
 
-export const MAX_REPORTED_GAPS = 20;
+export const MAX_REPORTED_GAPS = 20
 
 const summarizeConsumptionInputSchema = {
-  files: consumptionFilesInputSchema,
-};
+  files: consumptionFilesInputSchema
+}
 
 const monthSummarySchema = z.object({
   month: z.string(),
@@ -28,28 +28,24 @@ const monthSummarySchema = z.object({
     .number()
     .int()
     .nonnegative()
-    .describe("Number of missing-interval gaps inside overall coverage within this month."),
+    .describe('Number of missing-interval gaps inside overall coverage within this month.'),
   coveredFrom: z
     .string()
     .optional()
-    .describe(
-      "Local Europe/Helsinki start time when overall coverage begins after the start of this month.",
-    ),
+    .describe('Local Europe/Helsinki start time when overall coverage begins after the start of this month.'),
   coveredTo: z
     .string()
     .optional()
-    .describe(
-      "Local Europe/Helsinki end time when overall coverage ends before the end of this month.",
-    ),
-});
+    .describe('Local Europe/Helsinki end time when overall coverage ends before the end of this month.')
+})
 
 const gapRangeSchema = z.object({
   start: z.string(),
   end: z.string(),
   startLocal: z.string(),
   endLocal: z.string(),
-  durationMinutes: z.number().int().positive(),
-});
+  durationMinutes: z.number().int().positive()
+})
 
 export const summarizeConsumptionOutputSchema = z.object({
   timeZone: z.string(),
@@ -59,7 +55,7 @@ export const summarizeConsumptionOutputSchema = z.object({
     start: z.string(),
     end: z.string(),
     startLocal: z.string(),
-    endLocal: z.string(),
+    endLocal: z.string()
   }),
   resolutions: z.array(z.enum(RESOLUTIONS)),
   totalKwh: z.number(),
@@ -67,41 +63,41 @@ export const summarizeConsumptionOutputSchema = z.object({
   gaps: z.object({
     totalCount: z.number().int().nonnegative(),
     truncated: z.boolean(),
-    ranges: z.array(gapRangeSchema),
+    ranges: z.array(gapRangeSchema)
   }),
   nonOkQuality: z.object({
     totalCount: z.number().int().nonnegative(),
-    countsByValue: z.record(z.string(), z.number().int().nonnegative()),
-  }),
-});
+    countsByValue: z.record(z.string(), z.number().int().nonnegative())
+  })
+})
 
-export type SummarizeConsumptionOutput = z.infer<typeof summarizeConsumptionOutputSchema>;
+export type SummarizeConsumptionOutput = z.infer<typeof summarizeConsumptionOutputSchema>
 
-type MonthSummary = SummarizeConsumptionOutput["months"][number];
+type MonthSummary = SummarizeConsumptionOutput['months'][number]
 
 interface Coverage {
-  start: Date;
-  end: Date;
-  timeZone: string;
+  start: Date
+  end: Date
+  timeZone: string
 }
 
 function summarizeMonth(
   window: LocalMonthWindow,
   monthRows: readonly ConsumptionRow[],
-  coverage: Coverage,
+  coverage: Coverage
 ): MonthSummary {
-  const monthStartMs = window.start.getTime();
-  const monthEndMs = window.end.getTime();
-  const coverageStartMs = coverage.start.getTime();
-  const coverageEndMs = coverage.end.getTime();
-  const startsLate = coverageStartMs > monthStartMs;
-  const endsEarly = coverageEndMs < monthEndMs;
+  const monthStartMs = window.start.getTime()
+  const monthEndMs = window.end.getTime()
+  const coverageStartMs = coverage.start.getTime()
+  const coverageEndMs = coverage.end.getTime()
+  const startsLate = coverageStartMs > monthStartMs
+  const endsEarly = coverageEndMs < monthEndMs
   const monthGaps = findConsumptionGaps(
     monthRows,
     Math.max(monthStartMs, coverageStartMs),
-    Math.min(monthEndMs, coverageEndMs),
-  );
-  const kwhSum = monthRows.reduce((sum, row) => sum + row.kwh, 0);
+    Math.min(monthEndMs, coverageEndMs)
+  )
+  const kwhSum = monthRows.reduce((sum, row) => sum + row.kwh, 0)
 
   return {
     month: window.month,
@@ -109,66 +105,55 @@ function summarizeMonth(
     complete: !startsLate && !endsEarly && monthGaps.length === 0,
     gapCount: monthGaps.length,
     ...(startsLate ? { coveredFrom: formatLocalDateTime(coverage.start, coverage.timeZone) } : {}),
-    ...(endsEarly ? { coveredTo: formatLocalDateTime(coverage.end, coverage.timeZone) } : {}),
-  };
+    ...(endsEarly ? { coveredTo: formatLocalDateTime(coverage.end, coverage.timeZone) } : {})
+  }
 }
 
-function buildMonthlySummaries(
-  rows: readonly ConsumptionRow[],
-  coverage: Coverage,
-): MonthSummary[] {
-  const monthWindows = listLocalMonths(coverage.start, coverage.end, coverage.timeZone);
-  const summaries: MonthSummary[] = [];
-  let rowIndex = 0;
+function buildMonthlySummaries(rows: readonly ConsumptionRow[], coverage: Coverage): MonthSummary[] {
+  const monthWindows = listLocalMonths(coverage.start, coverage.end, coverage.timeZone)
+  const summaries: MonthSummary[] = []
+  let rowIndex = 0
 
   for (const window of monthWindows) {
-    const monthStartMs = window.start.getTime();
-    const monthEndMs = window.end.getTime();
+    const monthStartMs = window.start.getTime()
+    const monthEndMs = window.end.getTime()
     while (rowIndex < rows.length && (rows[rowIndex]?.endMs ?? 0) <= monthStartMs) {
-      rowIndex += 1;
+      rowIndex += 1
     }
-    let scan = rowIndex;
+    let scan = rowIndex
     while (scan < rows.length && (rows[scan]?.startMs ?? monthEndMs) < monthEndMs) {
-      scan += 1;
+      scan += 1
     }
-    summaries.push(summarizeMonth(window, rows.slice(rowIndex, scan), coverage));
-    rowIndex = scan;
+    summaries.push(summarizeMonth(window, rows.slice(rowIndex, scan), coverage))
+    rowIndex = scan
   }
 
-  return summaries;
+  return summaries
 }
 
-function formatGapRange(
-  gap: ConsumptionGap,
-  timeZone: string,
-): SummarizeConsumptionOutput["gaps"]["ranges"][number] {
-  const startDate = new Date(gap.startMs);
-  const endDate = new Date(gap.endMs);
+function formatGapRange(gap: ConsumptionGap, timeZone: string): SummarizeConsumptionOutput['gaps']['ranges'][number] {
+  const startDate = new Date(gap.startMs)
+  const endDate = new Date(gap.endMs)
   return {
     start: startDate.toISOString(),
     end: endDate.toISOString(),
     startLocal: formatLocalDateTime(startDate, timeZone),
     endLocal: formatLocalDateTime(endDate, timeZone),
-    durationMinutes: gap.durationMinutes,
-  };
+    durationMinutes: gap.durationMinutes
+  }
 }
 
 function buildStructuredOutput(loaded: LoadedConsumption): SummarizeConsumptionOutput {
-  const timeZone = HELSINKI_TZ;
-  const coverageStart = new Date(loaded.coverageStartMs);
-  const coverageEnd = new Date(loaded.coverageEndMs);
+  const timeZone = HELSINKI_TZ
+  const coverageStart = new Date(loaded.coverageStartMs)
+  const coverageEnd = new Date(loaded.coverageEndMs)
   const months = buildMonthlySummaries(loaded.rows, {
     start: coverageStart,
     end: coverageEnd,
-    timeZone,
-  });
-  const reportedGaps = loaded.gaps
-    .slice(0, MAX_REPORTED_GAPS)
-    .map((gap) => formatGapRange(gap, timeZone));
-  const nonOkTotal = Object.values(loaded.nonOkQualityCounts).reduce(
-    (sum, count) => sum + count,
-    0,
-  );
+    timeZone
+  })
+  const reportedGaps = loaded.gaps.slice(0, MAX_REPORTED_GAPS).map((gap) => formatGapRange(gap, timeZone))
+  const nonOkTotal = Object.values(loaded.nonOkQualityCounts).reduce((sum, count) => sum + count, 0)
 
   return {
     timeZone,
@@ -178,7 +163,7 @@ function buildStructuredOutput(loaded: LoadedConsumption): SummarizeConsumptionO
       start: coverageStart.toISOString(),
       end: coverageEnd.toISOString(),
       startLocal: formatLocalDateTime(coverageStart, timeZone),
-      endLocal: formatLocalDateTime(coverageEnd, timeZone),
+      endLocal: formatLocalDateTime(coverageEnd, timeZone)
     },
     resolutions: [...loaded.resolutions],
     totalKwh: roundKwh(loaded.totalKwh),
@@ -186,27 +171,25 @@ function buildStructuredOutput(loaded: LoadedConsumption): SummarizeConsumptionO
     gaps: {
       totalCount: loaded.gaps.length,
       truncated: loaded.gaps.length > MAX_REPORTED_GAPS,
-      ranges: reportedGaps,
+      ranges: reportedGaps
     },
     nonOkQuality: {
       totalCount: nonOkTotal,
-      countsByValue: { ...loaded.nonOkQualityCounts },
-    },
-  };
+      countsByValue: { ...loaded.nonOkQualityCounts }
+    }
+  }
 }
 
 function formatGapsAndQualityLines(output: SummarizeConsumptionOutput): string[] {
-  const lines: string[] = [];
+  const lines: string[] = []
 
   if (output.gaps.totalCount === 0) {
-    lines.push("Gaps inside coverage: none.");
+    lines.push('Gaps inside coverage: none.')
   } else {
-    const truncatedNote = output.gaps.truncated
-      ? ` (showing first ${String(output.gaps.ranges.length)})`
-      : "";
-    lines.push(`Gaps inside coverage: ${String(output.gaps.totalCount)}${truncatedNote}:`);
+    const truncatedNote = output.gaps.truncated ? ` (showing first ${String(output.gaps.ranges.length)})` : ''
+    lines.push(`Gaps inside coverage: ${String(output.gaps.totalCount)}${truncatedNote}:`)
     for (const gap of output.gaps.ranges) {
-      lines.push(`- ${gap.startLocal} to ${gap.endLocal} (${String(gap.durationMinutes)} min)`);
+      lines.push(`- ${gap.startLocal} to ${gap.endLocal} (${String(gap.durationMinutes)} min)`)
     }
   }
 
@@ -214,88 +197,86 @@ function formatGapsAndQualityLines(output: SummarizeConsumptionOutput): string[]
     const breakdown = Object.entries(output.nonOkQuality.countsByValue)
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([code, count]) => `${code}=${String(count)}`)
-      .join(", ");
-    lines.push(`Non-OK quality rows: ${String(output.nonOkQuality.totalCount)} (${breakdown}).`);
+      .join(', ')
+    lines.push(`Non-OK quality rows: ${String(output.nonOkQuality.totalCount)} (${breakdown}).`)
   } else {
-    lines.push("Non-OK quality rows: none.");
+    lines.push('Non-OK quality rows: none.')
   }
 
-  return lines;
+  return lines
 }
 
 function formatMonthIncompleteReasons(month: MonthSummary): string {
-  const reasons: string[] = [];
+  const reasons: string[] = []
   if (month.gapCount > 0) {
-    reasons.push(`${String(month.gapCount)} gap(s)`);
+    reasons.push(`${String(month.gapCount)} gap(s)`)
   }
   if (month.coveredFrom !== undefined) {
-    reasons.push(`data starts ${month.coveredFrom}`);
+    reasons.push(`data starts ${month.coveredFrom}`)
   }
   if (month.coveredTo !== undefined) {
-    reasons.push(`data ends ${month.coveredTo}`);
+    reasons.push(`data ends ${month.coveredTo}`)
   }
-  return reasons.join(", ");
+  return reasons.join(', ')
 }
 
 function formatSummaryText(output: SummarizeConsumptionOutput): string {
-  const completeMonths = output.months.filter((m) => m.complete).map((m) => m.month);
-  const incompleteMonths = output.months.filter((m) => !m.complete);
+  const completeMonths = output.months.filter((m) => m.complete).map((m) => m.month)
+  const incompleteMonths = output.months.filter((m) => !m.complete)
 
   const lines: string[] = [
     `Consumption summary (${output.timeZone}, ${String(output.fileCount)} file(s), ${String(output.intervalCount)} intervals):`,
     `Coverage: ${output.coverage.startLocal} to ${output.coverage.endLocal} (${output.timeZone}) [${output.coverage.start} to ${output.coverage.end}]`,
-    `Resolutions: ${output.resolutions.join(", ")}`,
+    `Resolutions: ${output.resolutions.join(', ')}`,
     `Total consumption: ${output.totalKwh.toFixed(3)} kWh`,
-    `Complete months (${String(completeMonths.length)}): ${completeMonths.length > 0 ? completeMonths.join(", ") : "none"}`,
-  ];
+    `Complete months (${String(completeMonths.length)}): ${completeMonths.length > 0 ? completeMonths.join(', ') : 'none'}`
+  ]
 
   if (incompleteMonths.length > 0) {
     const details = incompleteMonths
       .map((m) => `${m.month} (${m.kWh.toFixed(3)} kWh, ${formatMonthIncompleteReasons(m)})`)
-      .join(", ");
-    lines.push(`Incomplete months (${String(incompleteMonths.length)}): ${details}`);
+      .join(', ')
+    lines.push(`Incomplete months (${String(incompleteMonths.length)}): ${details}`)
   } else {
-    lines.push("Incomplete months (0): none");
+    lines.push('Incomplete months (0): none')
   }
 
-  lines.push("Monthly breakdown:");
+  lines.push('Monthly breakdown:')
   for (const month of output.months) {
-    const status = month.complete
-      ? "complete"
-      : `incomplete (${formatMonthIncompleteReasons(month)})`;
-    lines.push(`- ${month.month}: ${month.kWh.toFixed(3)} kWh [${status}]`);
+    const status = month.complete ? 'complete' : `incomplete (${formatMonthIncompleteReasons(month)})`
+    lines.push(`- ${month.month}: ${month.kWh.toFixed(3)} kWh [${status}]`)
   }
 
-  lines.push(...formatGapsAndQualityLines(output));
-  return lines.join("\n");
+  lines.push(...formatGapsAndQualityLines(output))
+  return lines.join('\n')
 }
 
 export function registerSummarizeConsumption(server: McpServer): void {
   server.registerTool(
-    "summarize_consumption",
+    'summarize_consumption',
     {
-      title: "Summarize metered electricity consumption (Finland)",
+      title: 'Summarize metered electricity consumption (Finland)',
       description:
-        "Read 1 to 50 Finnish Fingrid Datahub consumption CSV exports (PT15M and/or PT1H, kWh), merge and deduplicate them, and report coverage in UTC and Europe/Helsinki time, total and monthly kWh, which Helsinki calendar months are complete or incomplete, missing interval gaps (up to 20 listed), and non-OK reading quality counts. Performs local file reading only (no HTTP calls).",
+        'Read 1 to 50 Finnish Fingrid Datahub consumption CSV exports (PT15M and/or PT1H, kWh), merge and deduplicate them, and report coverage in UTC and Europe/Helsinki time, total and monthly kWh, which Helsinki calendar months are complete or incomplete, missing interval gaps (up to 20 listed), and non-OK reading quality counts. Performs local file reading only (no HTTP calls).',
       inputSchema: summarizeConsumptionInputSchema,
       outputSchema: summarizeConsumptionOutputSchema,
       annotations: {
         readOnlyHint: true,
         idempotentHint: true,
-        openWorldHint: false,
-      },
+        openWorldHint: false
+      }
     },
     async ({ files }): Promise<CallToolResult> => {
       try {
-        const loaded = await loadConsumptionFiles(files);
-        const structuredContent = buildStructuredOutput(loaded);
+        const loaded = await loadConsumptionFiles(files)
+        const structuredContent = buildStructuredOutput(loaded)
         return {
-          content: [{ type: "text", text: formatSummaryText(structuredContent) }],
-          structuredContent,
-        };
+          content: [{ type: 'text', text: formatSummaryText(structuredContent) }],
+          structuredContent
+        }
       } catch (error: unknown) {
-        return toToolErrorResult(error);
+        return toToolErrorResult(error)
       }
-    },
-  );
+    }
+  )
 }
