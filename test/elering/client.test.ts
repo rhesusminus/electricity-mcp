@@ -109,13 +109,105 @@ describe("createEleringClient", () => {
     const fetchFn = makeFakeFetch(
       () => new Response("Service Unavailable", { status: 503, statusText: "Service Unavailable" }),
     );
-    const client = createEleringClient({ fetch: fetchFn, baseUrl: "https://example.test/api" });
+    const client = createEleringClient({
+      fetch: fetchFn,
+      baseUrl: "https://example.test/api",
+      retryDelayMs: 0,
+    });
 
     await expect(client.getCurrentPrice()).rejects.toMatchObject({
       name: "EleringError",
       status: 503,
       messages: ["Service Unavailable"],
     });
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries once on transient 503, 429, or network errors and succeeds when the retry succeeds", async () => {
+    const fixture = readFixture("current-fi.json");
+    let calls = 0;
+    const fetch503ThenOk = makeFakeFetch(() => {
+      calls += 1;
+      if (calls === 1) {
+        return new Response("Service Unavailable", { status: 503 });
+      }
+      return new Response(fixture, { status: 200 });
+    });
+    const client503 = createEleringClient({
+      fetch: fetch503ThenOk,
+      baseUrl: "https://example.test/api",
+      retryDelayMs: 0,
+    });
+    const slot503 = await client503.getCurrentPrice();
+    expect(slot503.price).toBeTypeOf("number");
+    expect(fetch503ThenOk).toHaveBeenCalledTimes(2);
+
+    let calls429 = 0;
+    const fetch429ThenOk = makeFakeFetch(() => {
+      calls429 += 1;
+      if (calls429 === 1) {
+        return new Response("Too Many Requests", { status: 429 });
+      }
+      return new Response(fixture, { status: 200 });
+    });
+    const client429 = createEleringClient({
+      fetch: fetch429ThenOk,
+      baseUrl: "https://example.test/api",
+      retryDelayMs: 0,
+    });
+    const slot429 = await client429.getCurrentPrice();
+    expect(slot429.price).toBeTypeOf("number");
+    expect(fetch429ThenOk).toHaveBeenCalledTimes(2);
+
+    let netCalls = 0;
+    const fetchNetThenOk = makeFakeFetch(() => {
+      netCalls += 1;
+      if (netCalls === 1) {
+        throw new TypeError("fetch failed");
+      }
+      return new Response(fixture, { status: 200 });
+    });
+    const clientNet = createEleringClient({
+      fetch: fetchNetThenOk,
+      baseUrl: "https://example.test/api",
+      retryDelayMs: 0,
+    });
+    const slotNet = await clientNet.getCurrentPrice();
+    expect(slotNet.price).toBeTypeOf("number");
+    expect(fetchNetThenOk).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not retry on 400 responses, invalid JSON, or schema errors", async () => {
+    const fetch400 = makeFakeFetch(
+      () => new Response(readFixture("error-bad-request.json"), { status: 400 }),
+    );
+    const client400 = createEleringClient({
+      fetch: fetch400,
+      baseUrl: "https://example.test/api",
+      retryDelayMs: 0,
+    });
+    await expect(client400.getCurrentPrice()).rejects.toBeInstanceOf(EleringError);
+    expect(fetch400).toHaveBeenCalledTimes(1);
+
+    const fetchBadJson = makeFakeFetch(() => new Response("<html>oops</html>", { status: 200 }));
+    const clientBadJson = createEleringClient({
+      fetch: fetchBadJson,
+      baseUrl: "https://example.test/api",
+      retryDelayMs: 0,
+    });
+    await expect(clientBadJson.getCurrentPrice()).rejects.toBeInstanceOf(EleringError);
+    expect(fetchBadJson).toHaveBeenCalledTimes(1);
+
+    const fetchBadSchema = makeFakeFetch(
+      () => new Response(JSON.stringify({ success: true, data: "wrong" }), { status: 200 }),
+    );
+    const clientBadSchema = createEleringClient({
+      fetch: fetchBadSchema,
+      baseUrl: "https://example.test/api",
+      retryDelayMs: 0,
+    });
+    await expect(clientBadSchema.getCurrentPrice()).rejects.toBeInstanceOf(EleringError);
+    expect(fetchBadSchema).toHaveBeenCalledTimes(1);
   });
 
   it("throws EleringError when success is false", async () => {
@@ -185,13 +277,18 @@ describe("createEleringClient", () => {
     const fetchFn = makeFakeFetch(() => {
       throw new TypeError("fetch failed");
     });
-    const client = createEleringClient({ fetch: fetchFn, baseUrl: "https://example.test/api" });
+    const client = createEleringClient({
+      fetch: fetchFn,
+      baseUrl: "https://example.test/api",
+      retryDelayMs: 0,
+    });
 
     await expect(client.getCurrentPrice()).rejects.toMatchObject({
       name: "EleringError",
       status: undefined,
       messages: ["Request failed: fetch failed"],
     });
+    expect(fetchFn).toHaveBeenCalledTimes(2);
   });
 
   it("wraps body-read failures on 200 responses as read failures instead of JSON errors", async () => {
@@ -201,23 +298,34 @@ describe("createEleringClient", () => {
       },
     });
     const fetchFn = makeFakeFetch(() => new Response(brokenStream, { status: 200 }));
-    const client = createEleringClient({ fetch: fetchFn, baseUrl: "https://example.test/api" });
+    const client = createEleringClient({
+      fetch: fetchFn,
+      baseUrl: "https://example.test/api",
+      retryDelayMs: 0,
+    });
 
     await expect(client.getCurrentPrice()).rejects.toMatchObject({
       name: "EleringError",
       status: 200,
       messages: ["Failed to read response body: connection reset while reading body"],
     });
+    expect(fetchFn).toHaveBeenCalledTimes(1);
   });
 
   it("wraps body-read failures on non-2xx responses into EleringError", async () => {
-    const brokenStream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.error(new Error("timeout reading error body"));
-      },
+    const fetchFn = makeFakeFetch(() => {
+      const brokenStream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.error(new Error("timeout reading error body"));
+        },
+      });
+      return new Response(brokenStream, { status: 502 });
     });
-    const fetchFn = makeFakeFetch(() => new Response(brokenStream, { status: 502 }));
-    const client = createEleringClient({ fetch: fetchFn, baseUrl: "https://example.test/api" });
+    const client = createEleringClient({
+      fetch: fetchFn,
+      baseUrl: "https://example.test/api",
+      retryDelayMs: 0,
+    });
 
     await expect(client.getCurrentPrice()).rejects.toMatchObject({
       name: "EleringError",

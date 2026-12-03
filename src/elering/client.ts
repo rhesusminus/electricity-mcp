@@ -9,11 +9,13 @@ import {
 
 export const DEFAULT_ELERING_BASE_URL = "https://dashboard.elering.ee/api";
 export const DEFAULT_TIMEOUT_MS = 10_000;
+export const DEFAULT_RETRY_DELAY_MS = 500;
 
 export interface EleringClientOptions {
   fetch?: typeof globalThis.fetch | undefined;
   baseUrl?: string | undefined;
   timeoutMs?: number | undefined;
+  retryDelayMs?: number | undefined;
 }
 
 export interface EleringClient {
@@ -78,30 +80,73 @@ async function parseErrorResponse(response: Response, url: string): Promise<Eler
   });
 }
 
+function isRetryableStatus(status: number): boolean {
+  return status === 429 || (status >= 500 && status <= 599);
+}
+
+async function sleepMs(ms: number): Promise<void> {
+  if (ms <= 0) {
+    return;
+  }
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+async function fetchOkResponse(
+  fetchFn: typeof globalThis.fetch,
+  url: string,
+  timeoutMs: number,
+  retryDelayMs: number,
+): Promise<Response> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    let response: Response;
+    try {
+      response = await fetchFn(url, {
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (error: unknown) {
+      if (attempt === 0) {
+        await sleepMs(retryDelayMs);
+        continue;
+      }
+      const message = error instanceof Error ? error.message : String(error);
+      throw new EleringError({
+        messages: [`Request failed: ${message}`],
+        url,
+        cause: error,
+      });
+    }
+
+    if (response.ok) {
+      return response;
+    }
+
+    if (attempt === 0 && isRetryableStatus(response.status)) {
+      try {
+        await response.body?.cancel();
+      } catch {
+        // Ignore body cancellation failures before retrying the request.
+      }
+      await sleepMs(retryDelayMs);
+      continue;
+    }
+
+    throw await parseErrorResponse(response, url);
+  }
+
+  // Loop always returns or throws by the second attempt.
+  throw new EleringError({ messages: ["Request failed after retry"], url });
+}
+
 async function fetchJson(
   fetchFn: typeof globalThis.fetch,
   url: string,
   timeoutMs: number,
+  retryDelayMs: number,
 ): Promise<{ status: number; body: unknown }> {
-  let response: Response;
-  try {
-    response = await fetchFn(url, {
-      headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-  } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new EleringError({
-      messages: [`Request failed: ${message}`],
-      url,
-      cause: error,
-    });
-  }
-
-  if (!response.ok) {
-    throw await parseErrorResponse(response, url);
-  }
-
+  const response = await fetchOkResponse(fetchFn, url, timeoutMs, retryDelayMs);
   const rawText = await readResponseText(response, url);
   try {
     const body: unknown = JSON.parse(rawText);
@@ -146,11 +191,12 @@ export function createEleringClient(options: EleringClientOptions = {}): Elering
   const fetchFn = options.fetch ?? globalThis.fetch;
   const baseUrl = normalizeBaseUrl(options.baseUrl ?? DEFAULT_ELERING_BASE_URL);
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const retryDelayMs = options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
 
   return {
     async getCurrentPrice(): Promise<EleringSlot> {
       const url = `${baseUrl}/nps/price/FI/current`;
-      const { status, body } = await fetchJson(fetchFn, url, timeoutMs);
+      const { status, body } = await fetchJson(fetchFn, url, timeoutMs, retryDelayMs);
       const slots = parseApiPayload(eleringCurrentPriceResponseSchema, body, status, url);
       const slot = slots[0];
       if (slot === undefined) {
@@ -169,7 +215,7 @@ export function createEleringClient(options: EleringClientOptions = {}): Elering
         end: end.toISOString(),
       });
       const url = `${baseUrl}/nps/price?${params.toString()}`;
-      const { status, body } = await fetchJson(fetchFn, url, timeoutMs);
+      const { status, body } = await fetchJson(fetchFn, url, timeoutMs, retryDelayMs);
       const data = parseApiPayload(eleringPricesResponseSchema, body, status, url);
       return data.fi;
     },
