@@ -142,15 +142,3 @@ export function findCheapestQuarterHourWindow(
     slots: matchedSlots,
   };
 }
-
-/**
- * Find the contiguous 15-minute slot window of `durationMinutes` with the lowest average price.
- * Hourly slots before 2025-10-01 are split into four 15-minute slots at the same price.
- * Ties are broken in favour of the earliest window. A window never spans missing slots.
- */
-export function findCheapestWindow(
-  slots: readonly EleringSlot[],
-  durationMinutes: number,
-): CheapestWindowMatch | null {
-  return findCheapestQuarterHourWindow(toQuarterHourSlots(slots), durationMinutes);
-}
