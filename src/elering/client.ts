@@ -93,6 +93,19 @@ async function sleepMs(ms: number): Promise<void> {
   });
 }
 
+async function cancelRetryableBody(response: Response): Promise<void> {
+  try {
+    await response.body?.cancel();
+  } catch (error: unknown) {
+    // Safe to continue: this failed response is being discarded before retrying the request.
+    const raw = error instanceof Error ? error.message : String(error);
+    const singleLine = raw.replace(/\s+/g, " ").trim();
+    process.stderr.write(
+      `electricity-mcp: failed to cancel retryable response body: ${singleLine}\n`,
+    );
+  }
+}
+
 async function fetchOkResponse(
   fetchFn: typeof globalThis.fetch,
   url: string,
@@ -124,11 +137,7 @@ async function fetchOkResponse(
     }
 
     if (attempt === 0 && isRetryableStatus(response.status)) {
-      try {
-        await response.body?.cancel();
-      } catch {
-        // Ignore body cancellation failures before retrying the request.
-      }
+      await cancelRetryableBody(response);
       await sleepMs(retryDelayMs);
       continue;
     }
