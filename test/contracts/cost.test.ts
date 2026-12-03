@@ -2,14 +2,16 @@ import { describe, expect, it } from "vitest";
 import type { ConsumptionRow } from "../../src/consumption/datahub-csv.js";
 import { BacktestInputError } from "../../src/contracts/errors.js";
 import {
-  alignToPriceSlotStartMs,
   computeMonthDaysCovered,
   priceContracts,
   rankWithDifferences,
   type EvaluatedContract,
 } from "../../src/contracts/cost.js";
 import type { EleringSlot } from "../../src/elering/schemas.js";
-import { ELERING_15M_SWITCH_TIMESTAMP_SECONDS } from "../../src/elering/slots.js";
+import {
+  ELERING_15M_SWITCH_TIMESTAMP_SECONDS,
+  alignToPriceSlotStartMs,
+} from "../../src/elering/slots.js";
 import { getLocalMonthStart, listLocalMonths } from "../../src/prices/range.js";
 
 function makeRow(isoStart: string, resolution: "PT15M" | "PT1H", kwh: number): ConsumptionRow {

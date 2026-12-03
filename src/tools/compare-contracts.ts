@@ -8,7 +8,7 @@ import {
   findConsumptionGaps,
   loadConsumptionFiles,
 } from "../consumption/load.js";
-import { alignToPriceSlotStartMs, priceContracts, type PricingResult } from "../contracts/cost.js";
+import { priceContracts, type PricingResult } from "../contracts/cost.js";
 import {
   contractsInputSchema,
   hasSpotContract,
@@ -16,6 +16,7 @@ import {
   type ContractInput,
 } from "../contracts/schemas.js";
 import type { EleringSlot } from "../elering/schemas.js";
+import { alignToPriceSlotStartMs } from "../elering/slots.js";
 import { formatLocalDateTime, roundTo } from "../prices/format.js";
 import {
   RangeValidationError,

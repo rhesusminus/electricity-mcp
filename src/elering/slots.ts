@@ -36,6 +36,15 @@ export function eleringSlotEndMs(slot: EleringSlot): number {
 }
 
 /**
+ * Floor a UTC timestamp (ms) to the start of the Elering price slot that covers it,
+ * using 60-minute slots before ELERING_15M_SWITCH_TIMESTAMP_SECONDS and 15-minute slots from it onward.
+ */
+export function alignToPriceSlotStartMs(timestampMs: number): number {
+  const slotMs = eleringSlotDurationMs(Math.floor(timestampMs / 1000));
+  return Math.floor(timestampMs / slotMs) * slotMs;
+}
+
+/**
  * List expected Elering slot start timestamps (ms) in `[startMs, endMs)`.
  * Aligns `startMs` up to the grid of its era (hourly before the 15-minute switch,
  * 15-minute from it onward) and steps forward using each slot's real duration.

@@ -109,16 +109,15 @@ export function toQuarterHourSlots(slots: readonly EleringSlot[]): EleringSlot[]
 }
 
 /**
- * Find the contiguous 15-minute slot window of `durationMinutes` with the lowest average price.
- * Hourly slots before 2025-10-01 are split into four 15-minute slots at the same price.
+ * Find the cheapest contiguous window across already-15-minute slots.
  * Ties are broken in favour of the earliest window. A window never spans missing slots.
  */
-export function findCheapestWindow(
+export function findCheapestQuarterHourWindow(
   slots: readonly EleringSlot[],
   durationMinutes: number,
 ): CheapestWindowMatch | null {
   const windowSize = validateDurationMinutes(durationMinutes);
-  const uniqueSlots = deduplicateSortedSlots(toQuarterHourSlots(deduplicateSortedSlots(slots)));
+  const uniqueSlots = deduplicateSortedSlots(slots);
   if (uniqueSlots.length < windowSize) {
     return null;
   }
@@ -143,4 +142,16 @@ export function findCheapestWindow(
     averageCentsPerKwh: average.centsPerKwh,
     slots: matchedSlots,
   };
+}
+
+/**
+ * Find the contiguous 15-minute slot window of `durationMinutes` with the lowest average price.
+ * Hourly slots before 2025-10-01 are split into four 15-minute slots at the same price.
+ * Ties are broken in favour of the earliest window. A window never spans missing slots.
+ */
+export function findCheapestWindow(
+  slots: readonly EleringSlot[],
+  durationMinutes: number,
+): CheapestWindowMatch | null {
+  return findCheapestQuarterHourWindow(toQuarterHourSlots(slots), durationMinutes);
 }

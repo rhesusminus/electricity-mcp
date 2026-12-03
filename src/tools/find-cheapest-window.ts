@@ -1,11 +1,15 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { eleringSlotDurationMs } from "../elering/slots.js";
+import {
+  alignToPriceSlotStartMs,
+  eleringSlotDurationMs,
+  eleringSlotEndMs,
+} from "../elering/slots.js";
 import {
   MAX_WINDOW_MINUTES,
   MIN_WINDOW_MINUTES,
-  findCheapestWindow,
+  findCheapestQuarterHourWindow,
   toQuarterHourSlots,
   type CheapestWindowMatch,
 } from "../prices/cheapest-window.js";
@@ -192,21 +196,30 @@ async function handleFindCheapestWindow(
   }
 
   const { range } = resolved;
-  const rawSlots = await deps.eleringClient.getPrices(range.start, toInclusiveApiEnd(range.end));
-  const areaSlots = filterSlotsInRange(rawSlots, range.start, range.end);
-  const includedHourlySlots = areaSlots.some(
-    (slot) => eleringSlotDurationMs(slot.timestamp) > SLOT_DURATION_MS,
+  const rangeStartMs = range.start.getTime();
+  const rangeEndMs = range.end.getTime();
+  const fetchStart = new Date(alignToPriceSlotStartMs(rangeStartMs));
+  const rawSlots = await deps.eleringClient.getPrices(fetchStart, toInclusiveApiEnd(range.end));
+  const includedHourlySlots = rawSlots.some(
+    (slot) =>
+      slot.timestamp * 1000 < rangeEndMs &&
+      eleringSlotEndMs(slot) > rangeStartMs &&
+      eleringSlotDurationMs(slot.timestamp) > SLOT_DURATION_MS,
   );
-  const match = findCheapestWindow(areaSlots, args.durationMinutes);
+  const rangeSlots = filterSlotsInRange(
+    toQuarterHourSlots(rawSlots),
+    range.start,
+    range.end,
+  ).filter((slot) => slot.timestamp * 1000 + SLOT_DURATION_MS <= rangeEndMs);
+  const match = findCheapestQuarterHourWindow(rangeSlots, args.durationMinutes);
 
   if (match === null) {
     const neededSlots = args.durationMinutes / SLOT_DURATION_MINUTES;
-    const receivedSlots = toQuarterHourSlots(areaSlots).length;
     return buildNotFoundResult({
       durationMinutes: args.durationMinutes,
       searchStart: range.start,
       searchEnd: range.end,
-      message: `Not enough published data in range to fit a contiguous ${String(args.durationMinutes)}-minute window (received ${String(receivedSlots)} 15-minute slots; need ${String(neededSlots)} contiguous slots). Day-ahead prices for tomorrow normally appear around 13:00 CET.`,
+      message: `Not enough published data in range to fit a contiguous ${String(args.durationMinutes)}-minute window (received ${String(rangeSlots.length)} 15-minute slots; need ${String(neededSlots)} contiguous slots). Day-ahead prices for tomorrow normally appear around 13:00 CET.`,
     });
   }
 
